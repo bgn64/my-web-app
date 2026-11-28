@@ -3,6 +3,7 @@ import { parseId } from "../../../_lib/parse-id";
 import { requireUser } from "../../../_features/auth/session";
 import { getRound } from "../../../_features/rounds/data";
 import { relativeScore, summarize } from "../../../_features/rounds/golf-summary";
+import { RoundScorecardTable } from "./_components/round-scorecard-table";
 
 type RoundDetailPageProps = {
 	params: Promise<{
@@ -66,20 +67,7 @@ export default async function RoundDetailPage({ params }: RoundDetailPageProps)
 				<span>YOUR SCORECARD</span>
 				<span>READ ONLY</span>
 			</div>
-			<div className="history-holes">
-				{round.holes.map((hole) => (
-					<div className="history-hole" key={hole.hole_number}>
-						<div className="history-hole-top">
-							<strong>Hole {hole.hole_number}</strong>
-							<span>Par {hole.par} · HCP {hole.handicap}</span>
-							<b>{hole.strokes ?? "—"}</b>
-						</div>
-						<div className="history-yardages">
-							{hole.yardages.map((tee) => <span key={tee.name}>{tee.name} <strong>{tee.yards} yds</strong></span>)}
-						</div>
-					</div>
-				))}
-			</div>
+			<RoundScorecardTable holes={round.holes} />
 		</div>
 	);
 }

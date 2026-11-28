@@ -12,7 +12,7 @@ const options = {
 	skip: process.env.FAIRWAY_TEST_DB !== "1",
 };
 
-test("sample courses seed once and start complete rounds without provider requests", options, async () =>
+test("sample reseeding repairs metadata and missing scorecards without provider requests", options, async () =>
 {
 	const pool = new pg.Pool();
 	const user = randomUUID();
@@ -28,16 +28,71 @@ test("sample courses seed once and start complete rounds without provider reques
 				'INSERT INTO "user" (id,name,email) VALUES ($1,$2,$3)',
 				[user, "Sample course test", `${user}@example.test`],
 			);
-			assert.deepEqual(await seedSampleCourses(pool), { inserted: 2, restored: 0, unchanged: 0 });
-			assert.deepEqual(await seedSampleCourses(pool), { inserted: 0, restored: 0, unchanged: 2 });
+			assert.deepEqual(await seedSampleCourses(pool), {
+				inserted: 2,
+				updated: 0,
+				restored: 0,
+				unchanged: 0,
+			});
+			assert.deepEqual(await seedSampleCourses(pool), {
+				inserted: 0,
+				updated: 0,
+				restored: 0,
+				unchanged: 2,
+			});
 			const courses = await pool.query(
-				`SELECT c.id, s.hole_count FROM courses c JOIN course_scorecards s ON s.course_id = c.id
+				`SELECT c.id, c.name, c.location, c.city, c.state, c.country, s.hole_count, s.payload
+				 FROM courses c JOIN course_scorecards s ON s.course_id = c.id
 				 WHERE c.provider = 'sample' ORDER BY s.hole_count`,
 			);
 			assert.deepEqual(courses.rows.map((row) => row.hole_count), [9, 18]);
+			assert.deepEqual(courses.rows.map(({ name, location, city, state, country }) =>
+				({
+					name,
+					location,
+					city,
+					state,
+					country,
+				})), [
+				{
+					name: "Pine Hollow",
+					location: "Bend, OR, US",
+					city: "Bend",
+					state: "OR",
+					country: "US",
+				},
+				{
+					name: "Meadow Ridge",
+					location: "Asheville, NC, US",
+					city: "Asheville",
+					state: "NC",
+					country: "US",
+				},
+			]);
+			await pool.query(
+				`UPDATE courses SET name = 'Outdated sample', location = 'Fictional practice course',
+				 city = NULL, state = NULL, country = NULL WHERE provider = 'sample'`,
+			);
+			assert.deepEqual(await seedSampleCourses(pool), {
+				inserted: 0,
+				updated: 2,
+				restored: 0,
+				unchanged: 0,
+			});
+			const repaired = await pool.query(
+				`SELECT c.id, c.name, c.location, c.city, c.state, c.country, s.hole_count, s.payload
+				 FROM courses c JOIN course_scorecards s ON s.course_id = c.id
+				 WHERE c.provider = 'sample' ORDER BY s.hole_count`,
+			);
+			assert.deepEqual(repaired.rows, courses.rows);
 			const [first] = courses.rows;
 			await pool.query("DELETE FROM course_scorecards WHERE course_id = $1", [first.id]);
-			assert.deepEqual(await seedSampleCourses(pool), { inserted: 0, restored: 1, unchanged: 1 });
+			assert.deepEqual(await seedSampleCourses(pool), {
+				inserted: 0,
+				updated: 0,
+				restored: 1,
+				unchanged: 1,
+			});
 
 			for (const { id, hole_count: holeCount } of courses.rows)
 			{
@@ -62,6 +117,110 @@ test("sample courses seed once and start complete rounds without provider reques
 	{
 		await pool.end();
 	}
+});
+
+test("reseeding existing samples normalizes catalog metadata without rewriting cached scorecards", async () =>
+{
+	const courses = new Map();
+	const client = {
+		async query(sql, values)
+		{
+			if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql) || sql.includes("pg_advisory_xact_lock"))
+			{
+				return {
+					rowCount: 0,
+				};
+			}
+
+			if (sql.includes("INSERT INTO courses"))
+			{
+				const [externalId] = values;
+
+				if (!courses.has(externalId))
+				{
+					courses.set(externalId, {
+						id: courses.size + 100,
+						name: courses.size === 0 ? "Sample: Pine Hollow (9 holes)" : "Sample: Meadow Ridge (18 holes)",
+						location: courses.size === 0 ? "Bend, Oregon" : "Asheville, North Carolina",
+						city: null,
+						state: null,
+						country: null,
+					});
+				}
+
+				return {
+					rowCount: 0,
+				};
+			}
+
+			if (sql.includes('AS "hasScorecard"'))
+			{
+				return {
+					rows: [{
+						...courses.get(values[0]),
+						hasScorecard: true,
+					}],
+				};
+			}
+
+			if (sql.includes("UPDATE courses SET"))
+			{
+				const [id, name, location, city, state, country] = values;
+				const course = [...courses.values()].find((entry) => entry.id === id);
+				const hasChanges = course.name !== name || course.location !== location ||
+					course.city !== city || course.state !== state || course.country !== country;
+				Object.assign(course, {
+					name,
+					location,
+					city,
+					state,
+					country,
+				});
+				return {
+					rowCount: hasChanges ? 1 : 0,
+				};
+			}
+
+			assert.fail(`Unexpected scorecard write or query: ${sql}`);
+		},
+		release()
+		{
+		},
+	};
+	const pool = {
+		connect: async () => client,
+	};
+
+	assert.deepEqual(await seedSampleCourses(pool), {
+		inserted: 0,
+		updated: 2,
+		restored: 0,
+		unchanged: 0,
+	});
+	assert.deepEqual([...courses.values()], [
+		{
+			id: 100,
+			name: "Pine Hollow",
+			location: "Bend, OR, US",
+			city: "Bend",
+			state: "OR",
+			country: "US",
+		},
+		{
+			id: 101,
+			name: "Meadow Ridge",
+			location: "Asheville, NC, US",
+			city: "Asheville",
+			state: "NC",
+			country: "US",
+		},
+	]);
+	assert.deepEqual(await seedSampleCourses(pool), {
+		inserted: 0,
+		updated: 0,
+		restored: 0,
+		unchanged: 2,
+	});
 });
 
 async function fixture(run)

@@ -104,7 +104,7 @@ input::placeholder {
 .tip-card p { margin: 5px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .search-label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 550; }
 .search-input, .auth-form input { width: 100%; min-height: 50px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 16px; }
-.course-list, .round-list, .history-holes { display: grid; gap: 10px; }
+.course-list, .round-list { display: grid; gap: 10px; }
 .course-option { width: 100%; display: flex; align-items: center; gap: 12px; padding: 16px; text-align: left; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); }
 .course-option.selected { border-color: var(--accent); background: #233943; box-shadow: 0 0 0 1px var(--accent); }
 .course-icon { display: grid; place-items: center; flex: 0 0 40px; height: 44px; border-radius: 10px; background: var(--raised); color: var(--accent); }
@@ -136,48 +136,166 @@ input::placeholder {
 .empty-state p { color: var(--muted); font-size: 14px; margin: 0 0 22px; }
 .scorecard-page { padding-top: 24px; }
 .scorecard-intro { margin-bottom: 18px; }
-.scorecard-intro h1 { margin: 9px 0 4px; font-size: 29px; font-weight: 550; letter-spacing: -.03em; }
-.scorecard-page .section-heading { margin-top: 18px; margin-bottom: 10px; }
-.score-progress { display: flex; justify-content: space-between; gap: 12px; }
-.score-progress strong { display: block; margin-top: 7px; font-size: 25px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.score-progress strong span { color: var(--muted); font-size: 12px; font-weight: 400; }
-.score-progress-total { text-align: right; }
-.progress-track { height: 5px; margin-top: 13px; border-radius: 10px; background: var(--raised); overflow: hidden; }
-.progress-track div { height: 100%; border-radius: inherit; background: var(--accent); }
+.scorecard-intro h1 { margin: 0 0 4px; font-size: 29px; font-weight: 550; letter-spacing: -.03em; }
+.running-score {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 2px 0 0;
+	padding: 0;
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+.running-score > div { display: flex; gap: 4px; align-items: baseline; }
+.running-score dt { order: 1; }
+.running-score dd { margin: 0; font-weight: 600; }
+.running-score-to-par dd { color: var(--accent); }
+.round-scorecard-tables { display: grid; gap: 14px; }
+.round-scorecard-scroll { overflow-x: auto; }
+.round-scorecard-table {
+	width: 100%;
+	min-width: 350px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	border-collapse: separate;
+	border-spacing: 0;
+	table-layout: fixed;
+	background: var(--surface);
+	color: var(--muted);
+	font-size: clamp(11px, 2.8vw, 13px);
+	font-variant-numeric: tabular-nums;
+}
+.round-scorecard-table :is(th, td) {
+	height: 28px;
+	padding: 0;
+	border-inline-end: 1px solid var(--line);
+	border-block-end: 1px solid var(--line);
+	text-align: center;
+}
+.round-scorecard-table tr > :last-child {
+	border-inline-end: 0;
+	background: var(--raised);
+	color: var(--ink);
+	font-weight: 650;
+}
+.round-scorecard-table thead th { height: 30px; background: var(--raised); color: var(--ink); }
+.round-scorecard-table thead th:last-child { width: 38px; border-start-end-radius: 11px; }
+.round-scorecard-table tr > :first-child { width: clamp(59px, 15vw, 94px); padding-inline: 6px; text-align: start; overflow-wrap: anywhere; }
+.round-scorecard-table thead th:first-child { border-start-start-radius: 11px; }
+.round-scorecard-table tbody tr:last-child > * { border-block-end: 0; }
+.round-scorecard-table tbody tr:last-child th { border-end-start-radius: 11px; }
+.round-scorecard-table tbody tr:last-child td:last-child { border-end-end-radius: 11px; }
+.round-scorecard-table .round-scorecard-strokes > * { height: 44px; background: #233b46; color: var(--ink); font-weight: 650; }
+.round-scorecard-table [data-current] { background: var(--accent); color: var(--accent-ink); }
+.scorecard-page .round-scorecard-table
+{
+	min-width: 0;
+}
+.hole-navigation
+{
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+	margin: 16px 0 24px;
+}
+.hole-navigation .button
+{
+	flex: 0 0 48px;
+	min-height: 48px;
+	padding: 10px;
+}
+.hole-navigation .button svg
+{
+	width: 24px;
+	height: 24px;
+}
+.hole-navigation-info
+{
+	flex: 1;
+	min-width: 0;
+	text-align: center;
+}
+.hole-navigation-info .hole-number
+{
+	display: block;
+	margin: 0;
+	font-size: 26px;
+	font-weight: 600;
+	letter-spacing: -.03em;
+}
+.hole-navigation-info span
+{
+	display: block;
+	color: var(--muted);
+	font-size: 12px;
+}
+.player-score
+{
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 14px 16px;
+	border: 1px solid var(--line);
+	border-radius: 16px;
+	background: var(--surface);
+}
+.player-score .avatar
+{
+	cursor: default;
+}
+.player-score-copy
+{
+	flex: 1;
+	min-width: 0;
+}
+.player-score .player-score-copy h2
+{
+	margin: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 16px;
+	font-weight: 550;
+}
+.player-hole-score
+{
+	display: grid;
+	place-items: center;
+	flex: 0 0 44px;
+	min-height: 44px;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: var(--raised);
+	color: var(--ink);
+	font-size: 20px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+.player-hole-score:hover:not(:disabled)
+{
+	border-color: var(--accent);
+	color: var(--accent);
+}
+.round-controls
+{
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	max-width: 720px;
+	min-height: 76px;
+	margin: auto;
+	padding: 12px 24px;
+}
+.round-controls .button
+{
+	flex: 1;
+}
 .save-status { min-height: 20px; margin: 9px 0 0; color: var(--muted); font-size: 13px; }
 .error-message { color: var(--error); font-size: 13px; line-height: 1.6; }
 .inline-button { min-height: 44px; padding: 8px; border: 0; background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; font-size: 13px; font-weight: 550; }
-.hole-card { margin-top: 16px; padding: 18px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); }
-.hole-card-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: #1c3340 url("/preview-contours.svg") center / cover; }
-.hole-card-header .eyebrow { color: var(--accent); }
-.hole-card-header h2 { margin: 7px 0 0; font-size: 38px; font-weight: 450; letter-spacing: -.05em; }
-.par-badge { flex-shrink: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); color: var(--ink); font-size: 12px; font-weight: 550; }
-.hole-meta { display: flex; justify-content: space-between; gap: 12px; margin: 16px 0 10px; color: var(--muted); font-size: 12px; }
-.hole-meta strong { color: var(--ink); }
-.tee-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
-.tee-row div { flex: 1 0 85px; padding: 11px; background: var(--raised); border-radius: 9px; }
-.tee-row span, .tee-row strong { display: block; }
-.tee-row span { color: #bcd0da; font-size: 12px; }
-.tee-row strong { margin-top: 5px; font-size: 15px; font-weight: 550; }
-.tee-row small { font-size: 11px; color: var(--muted); font-weight: 400; }
-.score-entry { text-align: center; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
-.stepper { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; }
-.stepper button { width: 48px; height: 48px; flex-shrink: 0; border: 1px solid #446070; border-radius: 16px; background: #293e4c; color: #dcf6f2; font-size: 24px; }
-.score-value { min-width: 0; width: 140px; max-width: 100%; height: 85px; display: grid; place-items: center; color: var(--ink); font-size: 64px; font-weight: 450; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
-.quick-scores { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 16px; }
-.quick-scores button { min-width: 0; min-height: 46px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); color: #bcd0da; font-size: 16px; }
-.quick-scores button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 650; }
-.hole-navigator { display: flex; align-items: center; gap: 6px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
-.hole-navigator button { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 14px; font-size: 13px; font-weight: 550; }
-.hole-navigator svg { width: 18px; height: 18px; flex-shrink: 0; }
-.hole-previous { width: 44px; flex-shrink: 0; background: transparent; color: var(--muted); }
-.hole-picker-trigger { flex: 1; min-width: 0; padding: 8px 4px; background: transparent; color: var(--ink); white-space: nowrap; }
-.hole-picker-trigger .hole-count { color: var(--muted); }
-.hole-picker-trigger svg { width: 14px; }
-.hole-next { flex-shrink: 0; padding: 10px 14px; background: var(--accent); color: var(--accent-ink); }
-.hole-next:hover:not(:disabled) { background: #90edde; }
-.hole-previous:hover:not(:disabled), .hole-picker-trigger:hover:not(:disabled) { background: var(--raised); }
-.finish-button { margin-top: 24px; }
 .text-button { min-height: 44px; padding: 14px; border: 0; background: transparent; color: var(--accent); font-weight: 550; font-size: 13px; }
 .discard-button { color: var(--error); }
 .dialog { width: min(calc(100% - 32px), 400px); max-height: calc(100dvh - 48px); overflow-y: auto; margin: auto; padding: 26px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); color: var(--ink); }
@@ -186,36 +304,54 @@ input::placeholder {
 .dialog p { color: var(--muted); font-size: 14px; line-height: 1.6; }
 .dialog .error-message { color: var(--error); }
 .dialog .button { margin-top: 10px; }
-.hole-picker { width: 100%; max-width: 480px; max-height: min(80dvh, 680px); margin: auto auto 0; padding: 0; overflow: hidden; border-radius: 24px 24px 0 0; }
-.hole-picker-panel { display: flex; flex-direction: column; max-height: inherit; padding-bottom: env(safe-area-inset-bottom); }
-.hole-picker-header { display: flex; align-items: flex-start; gap: 12px; flex-shrink: 0; padding: 24px 20px 16px; border-bottom: 1px solid var(--line); }
-.hole-picker-header > div { flex: 1; min-width: 0; }
-.hole-picker-header h2 { font-size: 23px; margin-bottom: 6px; }
-.hole-picker-header p { margin: 0; font-size: 13px; }
-.picker-close { display: grid; place-items: center; flex-shrink: 0; width: 44px; height: 44px; border: 0; border-radius: 12px; background: var(--raised); color: var(--ink); }
-.picker-close svg { width: 20px; height: 20px; }
-.hole-picker-list { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px 16px; scrollbar-width: thin; }
-.hole-picker-option { width: 100%; min-height: 68px; display: flex; align-items: center; gap: 12px; margin: 4px 0; padding: 10px 14px; border: 1px solid transparent; border-radius: 14px; background: transparent; color: var(--ink); text-align: left; }
-.hole-picker-option:hover { background: var(--raised); }
-.hole-picker-option[aria-current="step"] { border-color: var(--accent); background: #233943; }
-.picker-hole { flex: 1; }
-.picker-hole strong, .picker-score strong { display: block; font-size: 15px; font-weight: 550; }
-.picker-hole > span, .picker-score > span { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
-.picker-current { color: var(--accent); font-size: 11px; }
-.picker-score { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.score-editor {
+	width: min(100%, 480px);
+	max-height: 94dvh;
+	margin: auto auto 0;
+	padding: 0 0 env(safe-area-inset-bottom);
+	border-radius: 24px 24px 0 0;
+	overscroll-behavior: contain;
+}
+.score-editor-header, .score-editor-entry { padding: 12px 20px; text-align: center; }
+.score-editor-header { border-block-end: 1px solid var(--line); }
+.score-editor-header .hole-number:focus { outline: none; }
+.score-editor-header .player-score
+{
+	margin-top: 16px;
+	text-align: start;
+}
+.score-editor-entry { max-width: 370px; margin-inline: auto; }
+.score-options {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: 6px;
+	margin-top: 8px;
+}
+.score-options button {
+	min-width: 0;
+	min-height: 46px;
+	padding: 2px;
+	border: 1px solid var(--line);
+	border-radius: 9px;
+	background: var(--raised);
+	color: var(--ink);
+	font-size: 18px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+.score-options .score-option-empty { font-size: 11px; line-height: 1.1; }
+.score-options button[aria-pressed="true"] {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: var(--accent-ink);
+}
+.score-editor-footer { padding: 0 20px 16px; border-block-start: 1px solid var(--line); }
 .summary-card { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 22px; border: 1px solid var(--line); border-radius: 20px; background: #1c3340; font-variant-numeric: tabular-nums; }
 .summary-card span, .summary-card strong { display: block; }
 .summary-card span { font-size: 11px; letter-spacing: .04em; color: var(--muted); font-weight: 550; }
 .summary-card strong { margin-top: 8px; font-size: 28px; font-weight: 500; }
 .summary-card small { font-size: 14px; color: var(--muted); }
 .partial-note { color: var(--muted); font-size: 13px; }
-.history-hole { padding: 15px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
-.history-hole-top { display: flex; align-items: center; gap: 12px; }
-.history-hole-top strong { font-size: 14px; font-weight: 550; }
-.history-hole-top span { flex: 1; color: var(--muted); font-size: 12px; }
-.history-hole-top b { font-size: 25px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.history-yardages { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; color: var(--muted); font-size: 12px; }
-.history-yardages strong { color: #bcd0da; font-weight: 550; }
 .loading-screen { padding: 40px 24px; color: var(--muted); font-size: 14px; }
 .auth-page { min-height: 100dvh; display: grid; place-items: center; padding: 28px 24px; }
 .auth-card { width: min(100%, 410px); padding: 32px; border: 1px solid var(--line); border-radius: 24px; background: var(--canvas); }
@@ -232,7 +368,6 @@ input::placeholder {
 @media (min-width: 700px) {
   .page { padding-top: 48px; }
   .welcome, .page-intro { margin-bottom: 40px; }
-  .hole-picker { margin: auto; border-radius: 24px; }
 }
 @media (max-width: 374px) {
   .page { padding-left: 16px; padding-right: 16px; }
@@ -240,9 +375,6 @@ input::placeholder {
   .header-title { gap: 8px; font-size: 13px; }
   .wordmark { font-size: 20px; gap: 6px; }
   .wordmark svg { width: 20px; }
-  .hole-card { padding: 13px; }
-  .hole-card-header { padding: 14px; }
-  .hole-card-header h2 { font-size: 34px; }
   .summary-card { padding: 16px; gap: 6px; }
   .summary-card strong { font-size: 25px; }
   .course-option { flex-wrap: wrap; }

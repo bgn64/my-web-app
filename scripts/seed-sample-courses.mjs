@@ -3,18 +3,25 @@ import pg from "pg";
 import { writeCourseScorecard } from "../app/_features/courses/course-hydration.ts";
 import { normalizeCourseScorecard } from "../app/_features/courses/course-scorecard.ts";
 
-const location = "Fictional practice course";
 const frontNine = [4, 4, 3, 5, 4, 3, 4, 5, 4];
 const backNine = [4, 5, 3, 4, 4, 5, 3, 4, 4];
 const sampleCourses = [
 	{
 		id: "2f0c1e35-1039-46d3-b9c3-127c422626cc",
-		name: "Sample: Pine Hollow (9 holes)",
+		name: "Pine Hollow",
+		location: "Bend, OR, US",
+		city: "Bend",
+		state: "OR",
+		country: "US",
 		pars: frontNine,
 	},
 	{
 		id: "edc91216-c493-4ce0-83ca-f0b56452ff81",
-		name: "Sample: Meadow Ridge (18 holes)",
+		name: "Meadow Ridge",
+		location: "Asheville, NC, US",
+		city: "Asheville",
+		state: "NC",
+		country: "US",
 		pars: [...frontNine, ...backNine],
 	},
 ];
@@ -56,12 +63,14 @@ function makePayload({ id, name, pars })
 	};
 }
 
-async function seedCourse(client, payload, card)
+async function seedCourse(client, payload, card, course)
 {
+	const metadata = [card.name, course.location, course.city, course.state, course.country];
 	const inserted = await client.query(
-		`INSERT INTO courses (provider, external_id, name, location)
-		 VALUES ('sample', $1, $2, $3) ON CONFLICT (provider, external_id) DO NOTHING RETURNING id`,
-		[payload.id, card.name, location],
+		`INSERT INTO courses (provider, external_id, name, location, city, state, country)
+		 VALUES ('sample', $1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (provider, external_id) DO NOTHING RETURNING id`,
+		[payload.id, ...metadata],
 	);
 
 	if (inserted.rowCount)
@@ -77,10 +86,15 @@ async function seedCourse(client, payload, card)
 		[payload.id],
 	);
 	const { id, hasScorecard } = existing.rows[0];
+	const updated = await client.query(
+		`UPDATE courses SET name = $2, location = $3, city = $4, state = $5, country = $6
+		 WHERE id = $1 AND (name, location, city, state, country) IS DISTINCT FROM ($2, $3, $4, $5, $6)`,
+		[id, ...metadata],
+	);
 
 	if (hasScorecard)
 	{
-		return "unchanged";
+		return updated.rowCount ? "updated" : "unchanged";
 	}
 
 	await writeCourseScorecard(client, { ...card, id }, payload);
@@ -91,6 +105,7 @@ export async function seedSampleCourses(pool)
 {
 	const counts = {
 		inserted: 0,
+		updated: 0,
 		restored: 0,
 		unchanged: 0,
 	};
@@ -105,7 +120,7 @@ export async function seedSampleCourses(pool)
 		{
 			const payload = makePayload(course);
 			const card = normalizeCourseScorecard(payload, course.id, 0);
-			const outcome = await seedCourse(client, payload, card);
+			const outcome = await seedCourse(client, payload, card, course);
 			counts[outcome]++;
 		}
 

@@ -81,9 +81,20 @@ Before the final response, run one reporting pass. If candidates remain, from th
 - Add one- or two-line JSDoc summaries when a function's purpose, constraints, or
   side effects are not obvious. Do not require boilerplate on every function or
   repeat information already clear from its name and types.
-- Add a short file-level comment when it clarifies module responsibility or an
-  architectural boundary; omit redundant headers on self-explanatory files.
 - Comment non-obvious intent and constraints rather than narrating the code.
+
+### File header comments
+
+- When adding or updating a source file, include a brief header comment describing
+  its purpose and responsibilities. Keep it accurate when the file's role changes.
+- Use one or two sentences explaining scope, ownership, or reuse rather than
+  repeating the filename or listing implementation details.
+- Place the header at the top, preserving required shebangs and license notices.
+  Use `/** ... */` for TypeScript/JavaScript; keep `"use client"` and `"use server"`
+  before imports and other statements.
+- Use the file format's native comment syntax. Do not modify generated or
+  third-party files, or add comments to formats that prohibit them, such as JSON.
+  Do not bulk-update untouched files solely to add headers.
 
 ## TypeScript conventions
 

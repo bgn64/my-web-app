@@ -1,8 +1,10 @@
+/** Loads an authenticated active round and renders its course heading and interactive scoring UI. */
+
 import { notFound, redirect } from "next/navigation";
 import { parseId } from "../../../../_lib/parse-id";
 import { requireUser } from "../../../../_features/auth/session";
 import { getRound } from "../../../../_features/rounds/data";
-import { Scorecard } from "./_components/scorecard";
+import { RoundScoring } from "./_components/round-scoring";
 
 type ScorecardPageProps = {
 	params: Promise<{
@@ -41,11 +43,10 @@ export default async function ScorecardPage({ params }: ScorecardPageProps)
 	return (
 		<div className="page scorecard-page">
 			<div className="scorecard-intro">
-				<span className="eyebrow">ROUND IN PROGRESS</span>
 				<h1>{round.course_name}</h1>
 				<p>{round.course_location}</p>
 			</div>
-			<Scorecard roundId={id} initialHoles={round.holes} />
+			<RoundScoring roundId={id} initialHoles={round.holes} playerName={user.name} />
 		</div>
 	);
 }

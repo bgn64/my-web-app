@@ -10,6 +10,10 @@ Shared database connectivity and ID parsing live in `app/_lib`. Server Actions d
 to the rounds feature, while route handlers retain HTTP concerns. The existing `tests` directory
 exercises these modules and route-local behavior.
 
+The scoring route's `RoundScoring` component coordinates selection, saving, and round completion.
+Its private components separate hole navigation, player rows, score entry, save status, and close
+confirmation. The read-only `RoundScorecardTable` stays shared by active and completed round views.
+
 ## Setup
 
 Copy [.env.example](./.env.example) to `.env`, fill in `PGPASSWORD` and a long, unique `BETTER_AUTH_SECRET`, and set `BETTER_AUTH_URL` to the application's actual origin. Keep `.env` out of version control. If updating an existing `.env`, use `PGPASSWORD` in place of `POSTGRES_PASSWORD`.
@@ -46,12 +50,18 @@ Schema migrations create empty golf tables. The separate import command loads a 
 
 After migrations, run `npm run catalog:sample` with the same `PG*` settings as `catalog:import`.
 With Docker Compose, run `docker compose run --rm --build migrate npm run catalog:sample`.
-In the course picker, search **Sample:** to find **Pine Hollow (9 holes)** and **Meadow Ridge (18 holes)**.
-Both have complete scorecards with pars, handicap ranks, two tees, yardages, and ratings. Starting a round
+In the course picker, search **Pine Hollow** (9 holes) or **Meadow Ridge** (18 holes).
+They use illustrative locations of **Bend, OR, US** and **Asheville, NC, US**, respectively; they are
+fictional courses, not listings for real facilities. Both have complete scorecards with pars, handicap
+ranks, two tees, yardages, and ratings. Starting a round
 on either course does not call OpenGolfAPI; the app still needs its local database.
 
 The sample seed does not require the real catalog and can coexist with it. Rerunning the command keeps
-existing sample scorecards and restores missing ones. It does not create accounts, rounds, or personal stats.
+existing sample scorecards, updates changed sample names and location fields, and restores missing scorecards.
+Names and city/state/country fields follow the production catalog conventions; `provider = 'sample'`
+identifies samples without decorating their names.
+Existing rounds keep their original course snapshots; start a new round to see updated names and locations.
+The command does not create accounts, rounds, or personal stats.
 
 The database separates discovery (`courses`), reusable scorecard details (`course_scorecards`, `course_holes`, `course_tees`, `course_yardages`, `course_tee_ratings`), and played rounds (`golf_rounds`, `round_scores`). Catalog metadata owns course name/location; hydration never overwrites it. Physical tees share yardages across separate gender-specific rating records.
 
@@ -71,13 +81,22 @@ The JSON catalog records the original pinned CSV revision, source URL, SHA256, r
 
 ## Playing
 
-Create an account or sign in, then use **Play** to select a course and start a round. A player can have one active round. Select any hole and score with plus/minus or the four quick scores: one under par, par, one over par, and two over par. The first plus starts at par; plus/minus can set scores from 1 to 99. **Clear score** leaves a hole blank. Changes are saved online; retry if a save fails. All tee yardages are shown without requiring a tee selection.
+Create an account or sign in, then use **Play** to select a course and start a round. A player can have one active round. Pick **1–11 strokes** in the hole editor or choose **No score** to leave the hole blank. Scores already recorded above 11 stay on the scorecard unless you replace or clear them. Changes are saved online; retry if a save fails. All tee yardages are shown without requiring a tee selection.
 
 Scores and totals update immediately, and scoring and hole navigation remain available while saves run quietly in the background. Saves run one at a time, keeping only the latest pending score per hole. A failure pauses saving and shows Retry; edits remain visible and can still be changed. Retry saves the latest unsaved scores across all holes. Finishing waits for all scores to save; confirmed discarding waits for any in-flight save, then abandons queued edits and deletes the round. Leaving with unsaved changes prompts a warning. The queue is held in memory, not persisted for offline use.
 
-Use the compact navigator beneath the scoring controls to move to the previous or next hole. Tap **Hole … of …** to open a hole picker showing each hole's par and score; select any hole to jump there. The picker opens as a bottom sheet on phones and a centered dialog on larger screens. Close it or press Escape to return without changing holes. Holes do not advance automatically, and you can move on without entering a score.
+The round opens on hole 1 with a read-only scorecard showing the selected front or back nine and
+highlighting the current hole; player rows use initials with full names available to assistive technology.
+Use the **Previous hole** and **Next hole** arrows beside the current hole's number, par, and handicap
+below the table to change holes; moving between holes 9 and 10 switches
+nines. Each golfer's row shows an initials avatar, their name with running stroke/to-par totals
+underneath, and the current hole's score (a dash when unscored). Tap that score to open the editor, which identifies
+the hole's number, par, and handicap above the same golfer row, without navigation or edit controls.
+**Done** or Escape returns to the same selected hole.
+Holes do not advance automatically, and you can move on without entering a score.
 
-Finish a round even if some holes are blank, or discard an active round. Completed rounds are read-only and appear under **Rounds**. Partial-round totals and relative-to-par values include only scored holes. Round scorecards retain snapshots of course details from when the round started. Offline play, multiplayer, course management, and editing completed rounds are not included.
+The scoring screen replaces bottom navigation with **Finish round** and **Discard round** controls.
+Finish a round even if some holes are blank, or discard an active round. Completed rounds appear under **Rounds** and show the same scorecard table without editing controls. Stroke subtotals and relative-to-par values include only scored holes. Round scorecards retain snapshots of course details from when the round started. Offline play, multiplayer, course management, and editing completed rounds are not included.
 
 ## Checks
 

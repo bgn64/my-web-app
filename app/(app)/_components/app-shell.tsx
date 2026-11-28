@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LogoutButton } from "./logout-button";
 import { Brand } from "../../_components/brand";
+import { getPlayerInitials } from "../../_components/player-initials";
 
 type IconProps = {
 	name: "play" | "rounds" | "back";
@@ -72,7 +73,7 @@ export function AppShell({ children, name, email }: AppShellProps)
 		title = "Rounds";
 	}
 
-	const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "A";
+	const initials = getPlayerInitials(name) || "A";
 
 	return (
 		<div className="app-shell">
@@ -99,26 +100,28 @@ export function AppShell({ children, name, email }: AppShellProps)
 				</div>
 			</header>
 			<main className="main-content">{children}</main>
-			<nav className="bottom-nav" aria-label="Main navigation">
-				<div className="nav-inner">
-					<Link
-						href="/play"
-						className={playActive ? "nav-link active" : "nav-link"}
-						aria-current={playActive ? "page" : undefined}
-					>
-						<Icon name="play" />
-						<span>Play</span>
-					</Link>
-					<Link
-						href="/rounds"
-						className={!playActive && path.startsWith("/rounds") ? "nav-link active" : "nav-link"}
-						aria-current={!playActive && path.startsWith("/rounds") ? "page" : undefined}
-					>
-						<Icon name="rounds" />
-						<span>Rounds</span>
-					</Link>
-				</div>
-			</nav>
+			{!scorecard && (
+				<nav className="bottom-nav" aria-label="Main navigation">
+					<div className="nav-inner">
+						<Link
+							href="/play"
+							className={playActive ? "nav-link active" : "nav-link"}
+							aria-current={playActive ? "page" : undefined}
+						>
+							<Icon name="play" />
+							<span>Play</span>
+						</Link>
+						<Link
+							href="/rounds"
+							className={!playActive && path.startsWith("/rounds") ? "nav-link active" : "nav-link"}
+							aria-current={!playActive && path.startsWith("/rounds") ? "page" : undefined}
+						>
+							<Icon name="rounds" />
+							<span>Rounds</span>
+						</Link>
+					</div>
+				</nav>
+			)}
 		</div>
 	);
 }
