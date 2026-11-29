@@ -1,3 +1,5 @@
+/** Verifies catalog identity, round constraints, and concurrent-start protection in a dedicated test database. */
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
@@ -34,9 +36,13 @@ test("catalog identity and round constraints", {
 			},
 		);
 		await client.query("ROLLBACK TO SAVEPOINT constraint_check");
-		await client.query(
-			"INSERT INTO round_scores (round_id, hole_number) VALUES ($1, 1)",
+		const player = await client.query(
+			"INSERT INTO round_players (round_id, position) VALUES ($1, 1) RETURNING id",
 			[round.rows[0].id],
+		);
+		await client.query(
+			"INSERT INTO round_scores (round_id, hole_number, player_id) VALUES ($1, 1, $2)",
+			[round.rows[0].id, player.rows[0].id],
 		);
 		await client.query("SAVEPOINT score_check");
 		await assert.rejects(

@@ -1,10 +1,15 @@
+/**
+ * Validates historical course snapshots and stored participant scores, then builds the multiplayer round model.
+ * Shared course data remains separate from each golfer's strokes.
+ */
+
 import type {
 	NormalizedScorecard,
 	PhysicalTee,
 	ScorecardHole,
 	TeeRating,
 } from "../courses/types";
-import type { GolfRound, RoundSnapshot } from "./types";
+import type { GolfRound, RoundPlayer, RoundSnapshot } from "./types";
 
 const record = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
@@ -103,25 +108,61 @@ export type StoredRound = {
 	started_at: Date;
 	finished_at: Date | null;
 	snapshot: unknown;
+	players: {
+		id: number;
+		position: number;
+		name: string;
+	}[];
 	scores: {
+		player_id: number;
 		hole_number: number;
 		strokes: number | null;
 	}[];
 };
 
-export function presentRound(row: StoredRound): GolfRound
+function presentPlayer(
+	player: StoredRound["players"][number],
+	scores: StoredRound["scores"],
+	snapshot: RoundSnapshot,
+): RoundPlayer
 {
-	const snapshot = parseRoundSnapshot(row.snapshot);
+	const playerScores = scores.filter((score) => score.player_id === player.id);
 
-	if (!Array.isArray(row.scores) || row.scores.length !== snapshot.scorecard.holes.length ||
-		row.scores.some((score) => !integer(score.hole_number, 1, snapshot.scorecard.holeCount) ||
+	if (playerScores.length !== snapshot.scorecard.holes.length ||
+		playerScores.some((score) => !integer(score.hole_number, 1, snapshot.scorecard.holeCount) ||
 			(score.strokes !== null && !integer(score.strokes, 1, 99))) ||
-		new Set(row.scores.map((score) => score.hole_number)).size !== row.scores.length)
+		new Set(playerScores.map((score) => score.hole_number)).size !== playerScores.length)
 	{
 		throw new Error("Round has invalid or missing player scores.");
 	}
 
-	const scores = new Map(row.scores.map((score) => [score.hole_number, score.strokes]));
+	const strokes = new Map(playerScores.map((score) => [score.hole_number, score.strokes]));
+
+	return {
+		...player,
+		isOwner: player.position === 1,
+		holes: snapshot.scorecard.holes.map((hole) => ({
+			...hole,
+			strokes: strokes.get(hole.hole_number)!,
+		})),
+	};
+}
+
+export function presentRound(row: StoredRound): GolfRound
+{
+	const snapshot = parseRoundSnapshot(row.snapshot);
+
+	if (!Array.isArray(row.players) || row.players.length < 1 || row.players.length > 4 ||
+		row.players.some((player) => !integer(player.id, 1, 2147483647) ||
+			!integer(player.position, 1, 4) || !text(player.name)) ||
+		row.players.filter((player) => player.position === 1).length !== 1 ||
+		new Set(row.players.map((player) => player.id)).size !== row.players.length ||
+		new Set(row.players.map((player) => player.position)).size !== row.players.length ||
+		!Array.isArray(row.scores) || row.scores.some((score) =>
+			!row.players.some((player) => player.id === score.player_id)))
+	{
+		throw new Error("Round has invalid or missing players or player scores.");
+	}
 
 	return {
 		id: row.id,
@@ -130,9 +171,7 @@ export function presentRound(row: StoredRound): GolfRound
 		course_name: snapshot.course.name,
 		course_location: snapshot.course.location,
 		snapshot,
-		holes: snapshot.scorecard.holes.map((hole) => ({
-			...hole,
-			strokes: scores.get(hole.hole_number)!,
-		})),
+		players: [...row.players].sort((a, b) => a.position - b.position)
+			.map((player) => presentPlayer(player, row.scores, snapshot)),
 	};
 }

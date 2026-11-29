@@ -10,9 +10,12 @@ type ScorecardPageProps = {
 	params: Promise<{
 		roundId: string;
 	}>;
+	searchParams: Promise<{
+		hole?: string;
+	}>;
 };
 
-export default async function ScorecardPage({ params }: ScorecardPageProps)
+export default async function ScorecardPage({ params, searchParams }: ScorecardPageProps)
 {
 	const { roundId } = await params;
 	const id = parseId(roundId);
@@ -35,10 +38,9 @@ export default async function ScorecardPage({ params }: ScorecardPageProps)
 		redirect(`/rounds/${id}`);
 	}
 
-	if (!round.holes.length)
-	{
-		throw new Error("Round has no scorecard.");
-	}
+	const requestedHole = parseId((await searchParams).hole ?? "");
+	const initialHole = requestedHole && requestedHole <= round.snapshot.scorecard.holeCount ? requestedHole : 1;
+	const rosterKey = JSON.stringify(round.players.map((player) => [player.id, player.name]));
 
 	return (
 		<div className="page scorecard-page">
@@ -46,7 +48,12 @@ export default async function ScorecardPage({ params }: ScorecardPageProps)
 				<h1>{round.course_name}</h1>
 				<p>{round.course_location}</p>
 			</div>
-			<RoundScoring roundId={id} initialHoles={round.holes} playerName={user.name} />
+			<RoundScoring
+				key={`${id}:${rosterKey}`}
+				roundId={id}
+				initialPlayers={round.players}
+				initialHole={initialHole}
+			/>
 		</div>
 	);
 }

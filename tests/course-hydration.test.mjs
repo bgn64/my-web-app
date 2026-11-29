@@ -1,3 +1,8 @@
+/**
+ * Tests sample reseeding, provider hydration, caching, and failure recovery with controlled provider responses.
+ * Dedicated-database cases verify atomic course persistence and round snapshot creation.
+ */
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -434,15 +439,18 @@ test("extra holes stay in the raw cache but not the complete golf snapshot; cata
 		}
 
 		const row = (await pool.query(
-			`SELECT r.*, (SELECT json_agg(s ORDER BY hole_number) FROM round_scores s WHERE s.round_id=r.id) AS scores
+			`SELECT r.*,
+			 (SELECT json_agg(json_build_object('id', p.id, 'position', p.position, 'name', 'Test'))
+			 FROM round_players p WHERE p.round_id=r.id) AS players,
+			 (SELECT json_agg(s ORDER BY hole_number) FROM round_scores s WHERE s.round_id=r.id) AS scores
          FROM golf_rounds r WHERE id=$1`, [round],
 		)).rows[0];
 		assert.equal(row.course_id, null);
 		assert.deepEqual(row.snapshot, snapshot);
 		const displayed = presentRound(row);
 		assert.equal(displayed.course_name, "Renamed");
-		assert.equal(displayed.holes[0].strokes, 3);
-		assert.equal(displayed.holes[1].strokes, null);
+		assert.equal(displayed.players[0].holes[0].strokes, 3);
+		assert.equal(displayed.players[0].holes[1].strokes, null);
 		assert.deepEqual(displayed.snapshot.scorecard.tees, card.tees);
 		await pool.query("UPDATE round_scores SET strokes=NULL WHERE round_id=$1 AND hole_number=1", [round]);
 		assert.equal(
@@ -473,7 +481,7 @@ test("round snapshot writes are atomic on score persistence failure", options, a
 						if (sql.startsWith("INSERT INTO round_scores") && values[1] === 9)
 						{
 							return client.query(
-								"INSERT INTO round_scores (round_id, hole_number, strokes) VALUES ($1,$2,0)", values,
+								"INSERT INTO round_scores (round_id, hole_number, player_id, strokes) VALUES ($1,$2,$3,0)", values,
 							);
 						}
 

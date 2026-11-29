@@ -1,3 +1,8 @@
+/**
+ * Creates an active round, course snapshot, owner participant, and blank hole scores in one transaction.
+ * Serializes starts per user to enforce one active round.
+ */
+
 import type { Pool } from "pg";
 import { CourseDetailsError } from "../courses/course-scorecard.ts";
 import type { CourseScorecard } from "../courses/types";
@@ -51,12 +56,18 @@ export async function createScorecardRound(pool: Pool, userId: string, card: Cou
        VALUES ($1,$2,$3) RETURNING id`, [userId, card.id, JSON.stringify(snapshot)],
 		);
 		const id = created.rows[0].id;
+		const player = await client.query<{
+			id: number;
+		}>(
+			"INSERT INTO round_players (round_id, position) VALUES ($1, 1) RETURNING id",
+			[id],
+		);
 
 		for (const hole of snapshot.scorecard.holes)
 		{
 			await client.query(
-				"INSERT INTO round_scores (round_id, hole_number) VALUES ($1,$2)",
-				[id, hole.hole_number],
+				"INSERT INTO round_scores (round_id, hole_number, player_id) VALUES ($1,$2,$3)",
+				[id, hole.hole_number, player.rows[0].id],
 			);
 		}
 

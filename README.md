@@ -63,7 +63,7 @@ identifies samples without decorating their names.
 Existing rounds keep their original course snapshots; start a new round to see updated names and locations.
 The command does not create accounts, rounds, or personal stats.
 
-The database separates discovery (`courses`), reusable scorecard details (`course_scorecards`, `course_holes`, `course_tees`, `course_yardages`, `course_tee_ratings`), and played rounds (`golf_rounds`, `round_scores`). Catalog metadata owns course name/location; hydration never overwrites it. Physical tees share yardages across separate gender-specific rating records.
+The database separates discovery (`courses`), reusable scorecard details (`course_scorecards`, `course_holes`, `course_tees`, `course_yardages`, `course_tee_ratings`), and played rounds (`golf_rounds`, `round_players`, `round_scores`). Catalog metadata owns course name/location; hydration never overwrites it. Physical tees share yardages across separate gender-specific rating records.
 
 The course picker searches names and locations on the server, returning 50 entries per page. It displays only catalog metadata, never hole counts or cache status; catalog queries do not read reusable scorecards. Unreliable bulk hole counts are not imported. Browsing does not fetch details. **Start round** calls the centralized server-only `requireCourseScorecard` service, which fetches `https://api.opengolfapi.org/api/v1/courses/{id}` only when there is no successful cached scorecard.
 
@@ -71,7 +71,7 @@ Hydration requires a declared 9- or 18-hole layout with exactly one record for e
 
 Successful details are stored atomically and cached indefinitely. Failures are **not cached**: retrying can immediately fetch again. Provider, validation, or persistence failures prevent round creation and show an explicit error. There is no scheduled refresh or cache expiry, and existing rounds never depend on the provider being online.
 
-Starting a round copies course name/location and the complete normalized golf scorecard into an immutable, versioned JSONB snapshot on `golf_rounds`: all holes, physical tees (including unavailable tees and their available yardages), gender-specific ratings, colors, slopes, pars, and totals. Provider raw responses, diagnostics, timestamps, and additional catalog metadata are not copied. `round_scores` stores only each hole's mutable strokes. Round display reads the snapshot plus those scores, never live course details. Updating catalog metadata or reusable details cannot change an existing active/completed round. Deleting a course cascades its reusable details and sets historical round references to null; snapshots and scores survive. An explicit reusable-scorecard refresh feature is deferred.
+Starting a round copies course name/location and the complete normalized golf scorecard into an immutable, versioned JSONB snapshot on `golf_rounds`: all holes, physical tees (including unavailable tees and their available yardages), gender-specific ratings, colors, slopes, pars, and totals. Provider raw responses, diagnostics, timestamps, and additional catalog metadata are not copied. `round_scores` stores each player's mutable strokes per hole, linked to their `round_players` entry. Round display reads the snapshot plus those scores, never live course details. Updating catalog metadata or reusable details cannot change an existing active/completed round. Deleting a course cascades its reusable details and sets historical round references to null; snapshots and scores survive. An explicit reusable-scorecard refresh feature is deferred.
 
 ### Catalog provenance and licensing
 
@@ -81,11 +81,11 @@ The JSON catalog records the original pinned CSV revision, source URL, SHA256, r
 
 ## Playing
 
-Create an account or sign in, then use **Play** to select a course and start a round. A player can have one active round. Pick **1–11 strokes** in the hole editor or choose **No score** to leave the hole blank. Scores already recorded above 11 stay on the scorecard unless you replace or clear them. Changes are saved online; retry if a save fails. All tee yardages are shown without requiring a tee selection.
+Create an account or sign in, then use **Play** to select a course and start a round. An account can have one active round. Pick **1–11 strokes** in the hole editor or choose **No score** to leave the hole blank. Scores already recorded above 11 stay on the scorecard unless you replace or clear them. Changes are saved online; retry if a save fails. All tee yardages are shown without requiring a tee selection.
 
-Scores and totals update immediately, and scoring and hole navigation remain available while saves run quietly in the background. Saves run one at a time, keeping only the latest pending score per hole. A failure pauses saving and shows Retry; edits remain visible and can still be changed. Retry saves the latest unsaved scores across all holes. Finishing waits for all scores to save; confirmed discarding waits for any in-flight save, then abandons queued edits and deletes the round. Leaving with unsaved changes prompts a warning. The queue is held in memory, not persisted for offline use.
+Scores and totals update immediately, and scoring and hole navigation remain available while saves run quietly in the background. Saves run one at a time, keeping only the latest pending score per player and hole. A failure pauses saving and shows Retry; edits remain visible and can still be changed. Retry saves the latest unsaved scores across all players and holes. Finishing or opening round settings waits for all scores to save; a failed save keeps you on scoring. Confirmed discarding waits for any in-flight save, then abandons queued edits and deletes the round. Leaving with unsaved changes prompts a warning. The queue is held in memory, not persisted for offline use.
 
-The round opens on hole 1 with a read-only scorecard showing the selected front or back nine and
+Fresh scoring visits open on hole 1 with a read-only scorecard showing the selected front or back nine and
 highlighting the current hole; player rows use initials with full names available to assistive technology.
 Use the **Previous hole** and **Next hole** arrows beside the current hole's number, par, and handicap
 below the table to change holes; moving between holes 9 and 10 switches
@@ -95,8 +95,30 @@ the hole's number, par, and handicap above the same golfer row, without navigati
 **Done** or Escape returns to the same selected hole.
 Holes do not advance automatically, and you can move on without entering a score.
 
-The scoring screen replaces bottom navigation with **Finish round** and **Discard round** controls.
-Finish a round even if some holes are blank, or discard an active round. Completed rounds appear under **Rounds** and show the same scorecard table without editing controls. Stroke subtotals and relative-to-par values include only scored holes. Round scorecards retain snapshots of course details from when the round started. Offline play, multiplayer, course management, and editing completed rounds are not included.
+The scoring screen replaces bottom navigation with **Round settings** (gear), **Finish round**, and
+**Discard round** controls. Round settings lists the owner and up to three guests. Add guests using
+the dashed **Add Player** row; enter a plain-text name (1-80 characters after trimming),
+with no account required. Duplicate names are allowed. Names cannot be edited; remove the guest
+using the trash-can button and add them again with the intended name, starting with blank scores.
+Guests can be added or removed at any point
+in an active round. New guests start with every hole blank, including earlier holes. Removal requires
+confirmation; that guest's scores are permanently deleted only when settings are saved. The owner
+cannot be removed here; their name is managed through their account. Player changes stay in a local
+draft until the footer **Save** button commits them together and returns to the selected hole. The header back arrow leaves without
+saving and asks before discarding a changed draft; refresh/close also warns about unsaved changes.
+A failed save keeps the draft available for retry. If players changed elsewhere, saving is rejected
+instead of overwriting that newer roster. Each player has independent scores and totals.
+
+Finish a round even if some players' holes are blank, or discard the entire active round. Completed
+rounds appear under **Rounds** and show every remaining player's scorecard and totals without editing
+controls. Play and Rounds overview cards stay focused on the owner's score. Stroke subtotals and
+relative-to-par values include only scored holes. Round scorecards retain snapshots of course details
+from when the round started. Offline play, guest account linking/invitations, stats configuration,
+course management, and editing completed rounds are not included.
+
+The additive multiplayer migration assigns all existing active and completed scores to the owner
+without changing course snapshots. Apply it with the normal migration command before running the
+updated app. Reverting it is blocked while guest participants exist, to prevent silent score loss.
 
 ## Checks
 

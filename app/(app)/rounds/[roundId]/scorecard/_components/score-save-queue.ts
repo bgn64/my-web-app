@@ -1,10 +1,20 @@
+/**
+ * Manages queued score persistence for player/hole pairs and exposes unsaved/error state to the scoring UI.
+ * Preserves latest edits across in-flight writes, failures, retries, and round-close sequencing.
+ */
+
 type SaveResult = {
 	ok: true;
 } | {
 	ok: false;
 	error: string;
 };
-type SaveScore = (hole: number, strokes: number | null) => Promise<SaveResult>;
+type SaveScore = (playerId: number, hole: number, strokes: number | null) => Promise<SaveResult>;
+type PendingScore = {
+	playerId: number;
+	hole: number;
+	strokes: number | null;
+};
 type Snapshot = {
 	hasUnsavedChanges: boolean;
 	error: string | null;
@@ -14,7 +24,7 @@ type Snapshot = {
 export class ScoreSaveQueue
 {
 	private readonly saveScore: SaveScore;
-	private readonly scores = new Map<number, number | null>();
+	private readonly scores = new Map<string, PendingScore>();
 	private readonly listeners = new Set<() => void>();
 	private snapshot: Snapshot = {
 		hasUnsavedChanges: false,
@@ -40,10 +50,15 @@ export class ScoreSaveQueue
 		};
 	};
 
-	enqueue(hole: number, strokes: number | null)
+	enqueue(playerId: number, hole: number, strokes: number | null)
 	{
-		this.scores.delete(hole);
-		this.scores.set(hole, strokes);
+		const key = `${playerId}:${hole}`;
+		this.scores.delete(key);
+		this.scores.set(key, {
+			playerId,
+			hole,
+			strokes,
+		});
 		this.publish();
 		this.start();
 	}
@@ -138,11 +153,11 @@ export class ScoreSaveQueue
 				return;
 			}
 
-			const [hole, strokes] = next;
+			const [key, { playerId, hole, strokes }] = next;
 
 			try
 			{
-				const result = await this.saveScore(hole, strokes);
+				const result = await this.saveScore(playerId, hole, strokes);
 
 				if (!result.ok)
 				{
@@ -157,10 +172,10 @@ export class ScoreSaveQueue
 				return;
 			}
 
-			// An older acknowledgment must not clear a newer score for this hole.
-			if (this.scores.get(hole) === strokes)
+			// An older acknowledgment must not clear a newer score for this player and hole.
+			if (this.scores.get(key)?.strokes === strokes)
 			{
-				this.scores.delete(hole);
+				this.scores.delete(key);
 			}
 
 			this.publish();

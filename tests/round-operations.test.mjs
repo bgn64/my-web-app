@@ -1,3 +1,5 @@
+/** Tests round-operation authorization, validation, and transaction/invalidation ordering using mocked dependencies. */
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -80,7 +82,7 @@ test("score save retains transaction and invalidation ordering, including failur
 			release: () => events.push("release"),
 		};
 		const api = operations({ connect: async () => client });
-		const result = await api.saveScore(7, 1, 4, () =>
+		const result = await api.saveScore(7, 2, 1, 4, () =>
 		{
 			events.push("invalidate");
 

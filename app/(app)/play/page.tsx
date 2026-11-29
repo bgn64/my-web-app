@@ -1,3 +1,5 @@
+/** Shows the current user's active-round progress or a course-selection entry point, using owner-focused totals. */
+
 import Link from "next/link";
 import { requireUser } from "../../_features/auth/session";
 import { getRounds } from "../../_features/rounds/data";
@@ -7,7 +9,7 @@ export default async function PlayPage()
 {
 	const user = await requireUser("/play");
 	const active = (await getRounds(user.id, true))[0];
-	const progress = active ? summarize(active.holes) : null;
+	const progress = active ? summarize(active.players[0].holes) : null;
 
 	return (
 		<div className="page">

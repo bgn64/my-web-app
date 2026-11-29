@@ -3,7 +3,7 @@
  * An optional current-hole score button opens score entry.
  */
 
-import { getPlayerInitials } from "../../../../../_components/player-initials";
+import { PlayerIdentity } from "../../_components/player-identity";
 import { relativeScore } from "../../../../../_features/rounds/golf-summary";
 import type { summarize } from "../../../../../_features/rounds/golf-summary";
 import type { RoundHole } from "../../../../../_features/rounds/types";
@@ -44,13 +44,9 @@ export function PlayerScoreRow({ playerName, hole, summary, edit }: PlayerScoreR
 
 	return (
 		<section className="player-score" aria-label={`${playerName}'s scores`}>
-			<span className="avatar" aria-hidden="true">
-				{getPlayerInitials(playerName) || "A"}
-			</span>
-			<div className="player-score-copy">
-				<h2 title={playerName}>{playerName}</h2>
+			<PlayerIdentity playerName={playerName}>
 				<RunningScore summary={summary} />
-			</div>
+			</PlayerIdentity>
 			{edit && (
 				<button
 					type="button"

@@ -3,13 +3,14 @@
  * Owns dialog focus, scroll locking, and dismissal; the parent handles score persistence.
  */
 
-import { useEffect, useRef } from "react";
-import type { RefObject, SyntheticEvent } from "react";
+import { useRef } from "react";
+import type { KeyboardEvent, RefObject, SyntheticEvent } from "react";
 import type { RoundHole } from "../../../../../_features/rounds/types";
 import type { summarize } from "../../../../../_features/rounds/golf-summary";
 import { HoleInfo } from "./hole-navigation";
 import { PlayerScoreRow } from "./player-score-row";
 import { ScoreSaveStatus } from "./score-save-status";
+import { useRoundDialog } from "../../_components/use-round-dialog";
 
 type ScoreEditorProps = {
 	hole: RoundHole;
@@ -26,25 +27,8 @@ const strokeOptions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 export function ScoreEditor({ hole, playerName, summary, triggerRef, saveError, onRetry, onSave, onClose }: ScoreEditorProps)
 {
-	const dialog = useRef<HTMLDialogElement>(null);
 	const title = useRef<HTMLHeadingElement>(null);
-
-	useEffect(() =>
-	{
-		const element = dialog.current;
-		const trigger = triggerRef.current;
-		const previousOverflow = document.body.style.overflow;
-		document.body.style.overflow = "hidden";
-		element?.showModal();
-		title.current?.focus({ preventScroll: true });
-
-		return () =>
-		{
-			element?.close();
-			document.body.style.overflow = previousOverflow;
-			trigger?.focus({ preventScroll: true });
-		};
-	}, [triggerRef]);
+	const dialog = useRoundDialog(triggerRef, title);
 
 	function handleCancel(event: SyntheticEvent<HTMLDialogElement>)
 	{
@@ -52,8 +36,22 @@ export function ScoreEditor({ hole, playerName, summary, triggerRef, saveError, 
 		onClose();
 	}
 
+	function handleKeyDown(event: KeyboardEvent<HTMLDialogElement>)
+	{
+		if (event.key === "Escape")
+		{
+			handleCancel(event);
+		}
+	}
+
 	return (
-		<dialog ref={dialog} className="dialog score-editor" aria-labelledby="score-editor-title" onCancel={handleCancel}>
+		<dialog
+			ref={dialog}
+			className="dialog score-editor"
+			aria-labelledby="score-editor-title"
+			onCancel={handleCancel}
+			onKeyDown={handleKeyDown}
+		>
 			<div className="score-editor-header">
 				<HoleInfo hole={hole} titleRef={title} titleId="score-editor-title" />
 				<PlayerScoreRow playerName={playerName} hole={hole} summary={summary} />

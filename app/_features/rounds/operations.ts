@@ -1,3 +1,8 @@
+/**
+ * Authorizes and validates round creation, score writes, and finish/discard operations.
+ * Keeps transactional writes and cache invalidation in order.
+ */
+
 import "server-only";
 
 import { getDb } from "../../_lib/db";
@@ -86,6 +91,7 @@ export async function startRound(courseId: string, invalidate: (roundId: number)
 
 export async function saveScore(
 	roundId: number,
+	playerId: number,
 	hole: number,
 	strokes: number | null,
 	invalidate: (roundId: number) => void,
@@ -104,6 +110,9 @@ export async function saveScore(
 	if (!Number.isSafeInteger(roundId) ||
 		roundId < 1 ||
 		roundId > 2147483647 ||
+		!Number.isSafeInteger(playerId) ||
+		playerId < 1 ||
+		playerId > 2147483647 ||
 		!Number.isInteger(hole) ||
 		hole < 1 ||
 		hole > 18 ||
@@ -135,10 +144,10 @@ export async function saveScore(
 		}
 
 		const updated = await client.query(
-			`UPDATE round_scores SET strokes = $1 WHERE round_id = $2 AND hole_number = $3
+			`UPDATE round_scores SET strokes = $1 WHERE round_id = $2 AND hole_number = $3 AND player_id = $4
        AND EXISTS (SELECT 1 FROM golf_rounds r, jsonb_array_elements(r.snapshot->'scorecard'->'holes') h
          WHERE r.id = $2 AND (h->>'hole_number')::int = $3)`,
-			[strokes, roundId, hole],
+			[strokes, roundId, hole, playerId],
 		);
 
 		if (!updated.rowCount)
@@ -146,7 +155,7 @@ export async function saveScore(
 			await client.query("ROLLBACK");
 			return {
 				ok: false,
-				error: "Hole not found.",
+				error: "Player or hole not found. Return to the round to refresh its players.",
 			};
 		}
 

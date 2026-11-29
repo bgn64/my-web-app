@@ -10,15 +10,17 @@ type RoundCloseDialogProps = {
 	closing: "finish" | "discard";
 	pending: boolean;
 	error: string;
-	summary: {
+	players: {
+		id: number;
+		name: string;
 		played: number;
 		total: number;
-	};
+	}[];
 	onClose: () => void;
 	onConfirm: () => void;
 };
 
-export function RoundCloseDialog({ closing, pending, error, summary, onClose, onConfirm }: RoundCloseDialogProps)
+export function RoundCloseDialog({ closing, pending, error, players, onClose, onConfirm }: RoundCloseDialogProps)
 {
 	const dialog = useRef<HTMLDialogElement>(null);
 
@@ -47,14 +49,20 @@ export function RoundCloseDialog({ closing, pending, error, summary, onClose, on
 	}
 
 	const description = closing === "finish"
-		? `${summary.played} of ${summary.total} holes scored. ${summary.total - summary.played} unscored holes ` +
-			"will remain blank. Finished rounds cannot be edited."
+		? "Unscored holes will remain blank. Finished rounds cannot be edited."
 		: "This active round and its scores will be permanently removed.";
 
 	return (
 		<dialog ref={dialog} className="dialog" aria-labelledby="confirm-title" onCancel={handleCancel}>
 			<h2 id="confirm-title">{closing === "finish" ? "Finish this round?" : "Discard this round?"}</h2>
 			<p>{description}</p>
+			{closing === "finish" && (
+				<ul className="round-finish-players">
+					{players.map((player) => (
+						<li key={player.id}>{player.name}: {player.played} of {player.total} holes scored</li>
+					))}
+				</ul>
+			)}
 			{error && <p className="error-message" role="alert">{error}</p>}
 			<button className="button button-primary full-width" disabled={pending} onClick={onConfirm}>
 				{confirmLabel}

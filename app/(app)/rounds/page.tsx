@@ -1,3 +1,5 @@
+/** Lists the current user's completed rounds with owner-focused summaries and links to multiplayer scorecards. */
+
 import Link from "next/link";
 import { requireUser } from "../../_features/auth/session";
 import { getRounds } from "../../_features/rounds/data";
@@ -30,7 +32,7 @@ export default async function RoundsPage()
 				<div className="round-list">
 					{rounds.map((round) =>
 					{
-						const summary = summarize(round.holes);
+						const summary = summarize(round.players[0].holes);
 
 						return (
 							<Link className="round-card" href={`/rounds/${round.id}`} key={round.id}>

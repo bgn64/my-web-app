@@ -1,7 +1,12 @@
+/**
+ * Provides the authenticated app shell with account controls and route-aware navigation.
+ * Scoring and settings pages supply their own footer controls.
+ */
+
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { LogoutButton } from "./logout-button";
 import { Brand } from "../../_components/brand";
 import { getPlayerInitials } from "../../_components/player-initials";
@@ -48,8 +53,10 @@ type AppShellProps = {
 export function AppShell({ children, name, email }: AppShellProps)
 {
 	const path = usePathname();
+	const searchParams = useSearchParams();
 	const scorecard = path.endsWith("/scorecard");
-	const playActive = path.startsWith("/play") || scorecard;
+	const settings = path.endsWith("/settings") && path.startsWith("/rounds/");
+	const playActive = path.startsWith("/play") || scorecard || settings;
 	let back: string | null = null;
 	let title: string | null = null;
 
@@ -62,6 +69,13 @@ export function AppShell({ children, name, email }: AppShellProps)
 	{
 		back = "/play";
 		title = "Scorecard";
+	}
+	else if (settings)
+	{
+		const requestedHole = searchParams.get("hole") ?? "";
+		const hole = /^(?:[1-9]|1[0-8])$/.test(requestedHole) ? requestedHole : "1";
+		back = `${path.replace(/\/settings$/, "/scorecard")}?hole=${hole}`;
+		title = "Round settings";
 	}
 	else if (path.startsWith("/rounds/"))
 	{
@@ -100,7 +114,7 @@ export function AppShell({ children, name, email }: AppShellProps)
 				</div>
 			</header>
 			<main className="main-content">{children}</main>
-			{!scorecard && (
+			{!scorecard && !settings && (
 				<nav className="bottom-nav" aria-label="Main navigation">
 					<div className="nav-inner">
 						<Link

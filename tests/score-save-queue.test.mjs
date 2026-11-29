@@ -1,3 +1,8 @@
+/**
+ * Tests serialized player/hole score writes using controlled asynchronous responses.
+ * Covers coalescing, flush, failures, retry, and discard sequencing without a server or database.
+ */
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
@@ -7,9 +12,10 @@ function controlledQueue()
 {
 	const calls = [];
 	const requests = [];
-	const queue = new ScoreSaveQueue((hole, strokes) =>
+	const queue = new ScoreSaveQueue((playerId, hole, strokes) =>
 	{
 		calls.push({
+			playerId,
 			hole,
 			strokes,
 		});
@@ -38,10 +44,11 @@ function controlledQueue()
 test("rapid edits are coalesced and writes never overlap", async () =>
 {
 	const { queue, calls, complete } = controlledQueue();
-	queue.enqueue(1, 4);
-	queue.enqueue(1, 5);
-	queue.enqueue(1, 6);
+	queue.enqueue(1, 1, 4);
+	queue.enqueue(1, 1, 5);
+	queue.enqueue(1, 1, 6);
 	assert.deepEqual(calls, [{
+		playerId: 1,
 		hole: 1,
 		strokes: 4,
 	}]);
@@ -50,9 +57,11 @@ test("rapid edits are coalesced and writes never overlap", async () =>
 	complete();
 	await setImmediate();
 	assert.deepEqual(calls, [{
+		playerId: 1,
 		hole: 1,
 		strokes: 4,
 	}, {
+		playerId: 1,
 		hole: 1,
 		strokes: 6,
 	}]);
@@ -68,21 +77,23 @@ test("rapid edits are coalesced and writes never overlap", async () =>
 test("multiple holes keep their latest scores and clears", async () =>
 {
 	const { queue, calls, complete } = controlledQueue();
-	queue.enqueue(1, 4);
-	queue.enqueue(2, 3);
-	queue.enqueue(1, 6);
-	queue.enqueue(2, 5);
-	queue.enqueue(2, null);
+	queue.enqueue(1, 1, 4);
+	queue.enqueue(1, 2, 3);
+	queue.enqueue(1, 1, 6);
+	queue.enqueue(1, 2, 5);
+	queue.enqueue(1, 2, null);
 
 	complete();
 	await setImmediate();
 	assert.deepEqual(calls[1], {
+		playerId: 1,
 		hole: 1,
 		strokes: 6,
 	});
 	complete();
 	await setImmediate();
 	assert.deepEqual(calls[2], {
+		playerId: 1,
 		hole: 2,
 		strokes: null,
 	});
@@ -94,12 +105,13 @@ test("multiple holes keep their latest scores and clears", async () =>
 test("returning to the in-flight value needs no redundant write", async () =>
 {
 	const { queue, calls, complete } = controlledQueue();
-	queue.enqueue(1, 4);
-	queue.enqueue(1, 5);
-	queue.enqueue(1, 4);
+	queue.enqueue(1, 1, 4);
+	queue.enqueue(1, 1, 5);
+	queue.enqueue(1, 1, 4);
 	complete();
 	assert.equal(await queue.flush(), true);
 	assert.deepEqual(calls, [{
+		playerId: 1,
 		hole: 1,
 		strokes: 4,
 	}]);
@@ -108,26 +120,28 @@ test("returning to the in-flight value needs no redundant write", async () =>
 test("flush waits for every pending score, including newer edits", async () =>
 {
 	const { queue, calls, complete } = controlledQueue();
-	queue.enqueue(1, 4);
+	queue.enqueue(1, 1, 4);
 	let flushed = false;
 	const flush = queue.flush().then((result) =>
 	{
 		flushed = true;
 		return result;
 	});
-	queue.enqueue(2, 3);
+	queue.enqueue(1, 2, 3);
 	complete();
 	await setImmediate();
 	assert.equal(flushed, false);
 	assert.deepEqual(calls[1], {
+		playerId: 1,
 		hole: 2,
 		strokes: 3,
 	});
-	queue.enqueue(2, 4);
+	queue.enqueue(1, 2, 4);
 	complete();
 	await setImmediate();
 	assert.equal(flushed, false);
 	assert.deepEqual(calls[2], {
+		playerId: 1,
 		hole: 2,
 		strokes: 4,
 	});
@@ -139,9 +153,9 @@ test("flush waits for every pending score, including newer edits", async () =>
 test("server failure pauses writes and retry saves the latest edits on all holes", async () =>
 {
 	const { queue, calls, complete } = controlledQueue();
-	queue.enqueue(1, 4);
-	queue.enqueue(1, 6);
-	queue.enqueue(2, 3);
+	queue.enqueue(1, 1, 4);
+	queue.enqueue(1, 1, 6);
+	queue.enqueue(1, 2, 3);
 	complete({
 		ok: false,
 		error: "Session expired.",
@@ -153,20 +167,22 @@ test("server failure pauses writes and retry saves the latest edits on all holes
 	});
 	assert.equal(calls.length, 1);
 
-	queue.enqueue(1, 7);
-	queue.enqueue(2, null);
+	queue.enqueue(1, 1, 7);
+	queue.enqueue(1, 2, null);
 	await setImmediate();
 	assert.equal(calls.length, 1);
 	assert.equal(queue.getSnapshot().error, "Session expired.");
 	queue.retry();
 	assert.equal(queue.getSnapshot().error, null);
 	assert.deepEqual(calls[1], {
+		playerId: 1,
 		hole: 1,
 		strokes: 7,
 	});
 	complete();
 	await setImmediate();
 	assert.deepEqual(calls[2], {
+		playerId: 1,
 		hole: 2,
 		strokes: null,
 	});
@@ -180,7 +196,7 @@ test("network rejection is logged and preserves the failed score for retry", asy
 	{
 	});
 	const { queue, calls, reject, complete } = controlledQueue();
-	queue.enqueue(3, 5);
+	queue.enqueue(1, 3, 5);
 	const error = new Error("Connection lost.");
 	reject(error);
 	assert.equal(await queue.flush(), false);
@@ -188,6 +204,7 @@ test("network rejection is logged and preserves the failed score for retry", asy
 	assert.match(queue.getSnapshot().error, /Score not saved/);
 	queue.retry();
 	assert.deepEqual(calls[1], {
+		playerId: 1,
 		hole: 3,
 		strokes: 5,
 	});
@@ -198,9 +215,9 @@ test("network rejection is logged and preserves the failed score for retry", asy
 test("confirmed discard waits for the active write without sending queued scores", async () =>
 {
 	const { queue, calls, complete } = controlledQueue();
-	queue.enqueue(1, 4);
-	queue.enqueue(1, 6);
-	queue.enqueue(2, 3);
+	queue.enqueue(1, 1, 4);
+	queue.enqueue(1, 1, 6);
+	queue.enqueue(1, 2, 3);
 	let paused = false;
 	const pause = queue.pause().then(() =>
 	{
@@ -223,13 +240,14 @@ test("confirmed discard waits for the active write without sending queued scores
 test("a failed discard can resume saving without dropping queued edits", async () =>
 {
 	const { queue, calls, complete } = controlledQueue();
-	queue.enqueue(1, 4);
-	queue.enqueue(1, 6);
+	queue.enqueue(1, 1, 4);
+	queue.enqueue(1, 1, 6);
 	const pause = queue.pause();
 	complete();
 	await pause;
 	queue.resume();
 	assert.deepEqual(calls[1], {
+		playerId: 1,
 		hole: 1,
 		strokes: 6,
 	});
@@ -241,7 +259,7 @@ test("discarding pending changes requires a settled, paused queue", async () =>
 {
 	const { queue, complete } = controlledQueue();
 	assert.throws(() => queue.discardPending(), /Pause score saving/);
-	queue.enqueue(1, 4);
+	queue.enqueue(1, 1, 4);
 	const pause = queue.pause();
 	assert.throws(() => queue.discardPending(), /Pause score saving/);
 	complete();
@@ -258,10 +276,10 @@ test("snapshots are stable and unsubscribed listeners are not notified", async (
 	{
 		notifications++;
 	});
-	queue.enqueue(1, 4);
+	queue.enqueue(1, 1, 4);
 	const dirty = queue.getSnapshot();
 	assert.notEqual(dirty, initial);
-	queue.enqueue(1, 5);
+	queue.enqueue(1, 1, 5);
 	assert.equal(queue.getSnapshot(), dirty);
 	assert.equal(notifications, 1);
 	complete();
@@ -271,4 +289,23 @@ test("snapshots are stable and unsubscribed listeners are not notified", async (
 	complete();
 	assert.equal(await queue.flush(), true);
 	assert.equal(notifications, 1);
+});
+
+test("players sharing a hole keep separate latest edits through failure, retry, and flush", async () =>
+{
+	const { queue, calls, complete } = controlledQueue();
+	queue.enqueue(7, 1, 4);
+	queue.enqueue(9, 1, 3);
+	queue.enqueue(7, 1, 6);
+	queue.enqueue(9, 1, null);
+	complete({ ok: false, error: "Try again." });
+	assert.equal(await queue.flush(), false);
+	queue.retry();
+	assert.deepEqual(calls[1], { playerId: 7, hole: 1, strokes: 6 });
+	complete();
+	await setImmediate();
+	assert.deepEqual(calls[2], { playerId: 9, hole: 1, strokes: null });
+	complete();
+	assert.equal(await queue.flush(), true);
+	assert.equal(calls.length, 3);
 });

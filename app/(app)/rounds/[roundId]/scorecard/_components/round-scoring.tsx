@@ -1,14 +1,14 @@
 /**
- * Coordinates live round scoring, hole selection, score saving, and round completion.
+ * Coordinates live multiplayer scoring, hole selection, score saving, settings navigation, and round completion.
  * Composes the table and route-local UI while keeping save and close sequencing together.
  */
 
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { closeRound, saveScore } from "../../../../../_features/rounds/actions";
-import type { RoundHole } from "../../../../../_features/rounds/types";
+import type { RoundPlayer } from "../../../../../_features/rounds/types";
 import { summarize } from "../../../../../_features/rounds/golf-summary";
 import { RoundScorecardTable } from "../../_components/round-scorecard-table";
 import { ScoreSaveQueue } from "./score-save-queue";
@@ -62,51 +62,69 @@ function useUnsavedScoreWarning(saveQueue: ScoreSaveQueue)
 
 type RoundScoringProps = {
 	roundId: number;
-	initialHoles: RoundHole[];
-	playerName: string;
+	initialPlayers: RoundPlayer[];
+	initialHole: number;
 };
 
-export function RoundScoring({ roundId, initialHoles, playerName }: RoundScoringProps)
+export function RoundScoring({ roundId, initialPlayers, initialHole }: RoundScoringProps)
 {
-	const [holes, setHoles] = useState(initialHoles);
-	const latestHoles = useRef(initialHoles);
-	const [selectedIndex, setSelectedIndex] = useState(0);
-	const [editingIndex, setEditingIndex] = useState<number | null>(null);
+	const [players, setPlayers] = useState(initialPlayers);
+	const latestPlayers = useRef(initialPlayers);
+	const [selectedIndex, setSelectedIndex] = useState(initialHole - 1);
+	const [editing, setEditing] = useState<{
+		playerId: number;
+		holeIndex: number;
+	} | null>(null);
 	const editorTrigger = useRef<HTMLButtonElement>(null);
-	const [saveQueue] = useState(() => new ScoreSaveQueue((hole, strokes) => saveScore(roundId, hole, strokes)));
+	const [saveQueue] = useState(() =>
+		new ScoreSaveQueue((playerId, hole, strokes) => saveScore(roundId, playerId, hole, strokes)));
 	const { error: saveError } = useSyncExternalStore(saveQueue.subscribe, saveQueue.getSnapshot, saveQueue.getSnapshot);
 	const [closing, setClosing] = useState<"finish" | "discard" | null>(null);
-	const [pending, setPending] = useState(false);
+	const [operationPending, setPending] = useState(false);
+	const [isNavigating, startNavigation] = useTransition();
+	const pending = operationPending || isNavigating;
 	const [closeError, setCloseError] = useState("");
+	const [settingsError, setSettingsError] = useState("");
 	const closingInFlight = useRef(false);
 	const router = useRouter();
-	const hole = editingIndex === null ? undefined : holes[editingIndex];
+	const holes = players[0].holes;
+	const editingPlayer = players.find((player) => player.id === editing?.playerId);
+	const hole = editing && editingPlayer ? editingPlayer.holes[editing.holeIndex] : undefined;
 	const selectedHole = holes[selectedIndex];
-	const summary = summarize(holes);
 
 	useUnsavedScoreWarning(saveQueue);
 
 	function save(strokes: number | null)
 	{
-		if (editingIndex === null || closingInFlight.current)
+		if (!editing || closingInFlight.current)
 		{
 			return;
 		}
 
-		const current = latestHoles.current[editingIndex];
+		const currentPlayer = latestPlayers.current.find((player) => player.id === editing.playerId);
+
+		if (!currentPlayer)
+		{
+			throw new Error("The edited player is no longer in this round.");
+		}
+
+		const current = currentPlayer.holes[editing.holeIndex];
 
 		if (strokes === current.strokes)
 		{
 			return;
 		}
 
-		const updated = latestHoles.current.map((item, i) => i === editingIndex ? {
-			...item,
-			strokes,
-		} : item);
-		latestHoles.current = updated;
-		setHoles(updated);
-		saveQueue.enqueue(current.hole_number, strokes);
+		const updated = latestPlayers.current.map((player) => player.id === editing.playerId ? {
+			...player,
+			holes: player.holes.map((item, i) => i === editing.holeIndex ? {
+				...item,
+				strokes,
+			} : item),
+		} : player);
+		latestPlayers.current = updated;
+		setPlayers(updated);
+		saveQueue.enqueue(editing.playerId, current.hole_number, strokes);
 	}
 
 	async function handleClose()
@@ -172,19 +190,54 @@ export function RoundScoring({ roundId, initialHoles, playerName }: RoundScoring
 		}
 	}
 
-	function handleEditScore(trigger: HTMLButtonElement)
+	function handleEditScore(playerId: number, trigger: HTMLButtonElement)
 	{
 		editorTrigger.current = trigger;
-		setEditingIndex(selectedIndex);
+		setEditing({
+			playerId,
+			holeIndex: selectedIndex,
+		});
 	}
 
 	function handleChangeHole(offset: -1 | 1)
 	{
-		setSelectedIndex((current) => Math.max(0, Math.min(holes.length - 1, current + offset)));
+		const nextIndex = Math.max(0, Math.min(holes.length - 1, selectedIndex + offset));
+		setSelectedIndex(nextIndex);
+		window.history.replaceState(null, "", `/rounds/${roundId}/scorecard?hole=${nextIndex + 1}`);
+	}
+
+	async function handleOpenSettings()
+	{
+		if (closingInFlight.current)
+		{
+			return;
+		}
+
+		closingInFlight.current = true;
+		setPending(true);
+		setSettingsError("");
+
+		if (!await saveQueue.flush())
+		{
+			setSettingsError("Save your pending scores using Retry before opening round settings.");
+			closingInFlight.current = false;
+			setPending(false);
+			return;
+		}
+
+		window.history.replaceState(null, "", `/rounds/${roundId}/scorecard?hole=${selectedIndex + 1}`);
+		startNavigation(() =>
+		{
+			router.push(`/rounds/${roundId}/settings?hole=${selectedIndex + 1}`);
+		});
+		// Reset before the cached scoring page is restored through browser Back.
+		closingInFlight.current = false;
+		setPending(false);
 	}
 
 	function handleRetry()
 	{
+		setSettingsError("");
 		saveQueue.retry();
 	}
 
@@ -197,10 +250,9 @@ export function RoundScoring({ roundId, initialHoles, playerName }: RoundScoring
 	return (
 		<>
 			<RoundScorecardTable
-				holes={holes}
+				players={players}
 				activeHole={selectedHole.hole_number}
 				visibleNine={selectedIndex < 9 ? 0 : 1}
-				playerName={playerName}
 			/>
 			<HoleNavigation
 				hole={selectedHole}
@@ -208,30 +260,49 @@ export function RoundScoring({ roundId, initialHoles, playerName }: RoundScoring
 				canGoNext={!pending && selectedIndex < holes.length - 1}
 				onChangeHole={handleChangeHole}
 			/>
-			<PlayerScoreRow
-				playerName={playerName}
-				hole={selectedHole}
-				summary={summary}
-				edit={{
-					disabled: pending,
-					onEdit: handleEditScore,
-				}}
-			/>
+			<div className="round-player-list">
+				{players.map((player) => (
+					<PlayerScoreRow
+						key={player.id}
+						playerName={player.name}
+						hole={player.holes[selectedIndex]}
+						summary={summarize(player.holes)}
+						edit={{
+							disabled: pending,
+							onEdit: (trigger) => handleEditScore(player.id, trigger),
+						}}
+					/>
+				))}
+			</div>
 			{!hole && <ScoreSaveStatus error={saveError} disabled={pending} onRetry={handleRetry} />}
-			{hole && editingIndex !== null && (
+			{settingsError && <p className="error-message" role="alert">{settingsError}</p>}
+			{hole && editingPlayer && (
 				<ScoreEditor
 					hole={hole}
-					playerName={playerName}
-					summary={summary}
+					playerName={editingPlayer.name}
+					summary={summarize(editingPlayer.holes)}
 					triggerRef={editorTrigger}
 					saveError={saveError}
 					onRetry={handleRetry}
 					onSave={save}
-					onClose={() => setEditingIndex(null)}
+					onClose={() => setEditing(null)}
 				/>
 			)}
 			<footer className="bottom-nav" aria-label="Round controls">
 				<div className="round-controls">
+					<button
+						type="button"
+						className="text-button round-settings-button"
+						aria-label="Round settings"
+						title="Round settings"
+						disabled={pending}
+						onClick={handleOpenSettings}
+					>
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+							<path d="m9 3-.6 2.2-2 .9-2-.6-2 3.5 1.5 1.6v2.8L2.4 15l2 3.5 2-.6 2 .9L9 21h6l.6-2.2 2-.9 2 .6 2-3.5-1.5-1.6v-2.8L21.6 9l-2-3.5-2 .6-2-.9L15 3Z" />
+							<circle cx="12" cy="12" r="3" />
+						</svg>
+					</button>
 					<button
 						type="button"
 						className="text-button discard-button"
@@ -255,7 +326,11 @@ export function RoundScoring({ roundId, initialHoles, playerName }: RoundScoring
 					closing={closing}
 					pending={pending}
 					error={closeError}
-					summary={summary}
+					players={players.map((player) => ({
+						id: player.id,
+						name: player.name,
+						...summarize(player.holes),
+					}))}
 					onClose={handleDismissConfirm}
 					onConfirm={handleClose}
 				/>

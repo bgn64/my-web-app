@@ -1,3 +1,5 @@
+/* Defines the app-wide theme, layout, and shared styling for course selection, multiplayer scoring, and dialogs. */
+
 @import "tailwindcss";
 
 :root {
@@ -103,7 +105,7 @@ input::placeholder {
 .tip-card strong { font-size: 14px; font-weight: 550; }
 .tip-card p { margin: 5px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .search-label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 550; }
-.search-input, .auth-form input { width: 100%; min-height: 50px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 16px; }
+.search-input, .auth-form input, .player-name-field input { width: 100%; min-height: 50px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 16px; }
 .course-list, .round-list { display: grid; gap: 10px; }
 .course-option { width: 100%; display: flex; align-items: center; gap: 12px; padding: 16px; text-align: left; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); }
 .course-option.selected { border-color: var(--accent); background: #233943; box-shadow: 0 0 0 1px var(--accent); }
@@ -283,15 +285,105 @@ input::placeholder {
 {
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: 8px;
 	max-width: 720px;
 	min-height: 76px;
 	margin: auto;
-	padding: 12px 24px;
+	padding: 12px 16px;
 }
 .round-controls .button
 {
 	flex: 1;
+}
+.round-settings-button
+{
+	display: grid;
+	place-items: center;
+	flex: 0 0 44px;
+	padding: 10px;
+}
+.round-settings-button svg
+{
+	width: 24px;
+	height: 24px;
+}
+.round-player-list
+{
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 12px;
+}
+.settings-player
+{
+	min-height: 78px;
+}
+.settings-player-owner, .player-capacity
+{
+	color: var(--muted);
+	font-size: 13px;
+}
+.settings-player .remove-player-button
+{
+	display: grid;
+	place-items: center;
+	width: 44px;
+	padding: 10px;
+}
+.remove-player-button svg
+{
+	width: 24px;
+	height: 24px;
+}
+.add-player
+{
+	min-height: 78px;
+	border-style: dashed;
+	background: transparent;
+	color: var(--accent);
+	text-align: start;
+	font-size: 16px;
+}
+.player-capacity
+{
+	margin: 0;
+	padding: 18px;
+	text-align: center;
+}
+.player-dialog form
+{
+	padding: 24px 20px;
+}
+.player-name-field
+{
+	margin-block: 20px;
+	text-align: start;
+}
+.player-name-field label
+{
+	display: block;
+	margin-bottom: 8px;
+	font-size: 14px;
+}
+.player-name-field input
+{
+	width: 100%;
+	min-width: 0;
+}
+.player-dialog .button-danger
+{
+	background: var(--error);
+	color: var(--accent-ink);
+}
+.completed-player-summary .summary-card
+{
+	margin-top: 8px;
+}
+.round-finish-players
+{
+	padding-left: 20px;
+	color: var(--muted);
+	font-size: 14px;
+	overflow-wrap: anywhere;
 }
 .save-status { min-height: 20px; margin: 9px 0 0; color: var(--muted); font-size: 13px; }
 .error-message { color: var(--error); font-size: 13px; line-height: 1.6; }

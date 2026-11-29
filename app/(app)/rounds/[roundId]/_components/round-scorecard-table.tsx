@@ -1,12 +1,13 @@
+/** Renders shared course details and each golfer's scores by nine for live and completed round views. */
+
 import { summarize } from "../../../../_features/rounds/golf-summary";
-import type { RoundHole } from "../../../../_features/rounds/types";
+import type { RoundPlayer } from "../../../../_features/rounds/types";
 import { getPlayerInitials } from "../../../../_components/player-initials";
 
 type RoundScorecardTableProps = {
-	holes: RoundHole[];
+	players: RoundPlayer[];
 	activeHole?: number;
 	visibleNine?: 0 | 1;
-	playerName?: string;
 };
 
 function BlankScore()
@@ -14,11 +15,11 @@ function BlankScore()
 	return <span aria-label="Not scored">&mdash;</span>;
 }
 
-export function RoundScorecardTable({ holes, activeHole, visibleNine, playerName }: RoundScorecardTableProps)
+export function RoundScorecardTable({ players, activeHole, visibleNine }: RoundScorecardTableProps)
 {
+	const holes = players[0].holes;
 	const tees = [...new Set(holes.flatMap((hole) => hole.yardages.map((tee) => tee.name)))];
 	const nines = [holes.slice(0, 9), holes.slice(9)].filter((nine) => nine.length > 0);
-	const playerInitials = playerName ? getPlayerInitials(playerName) : "";
 
 	return (
 		<div className="round-scorecard-tables">
@@ -30,7 +31,6 @@ export function RoundScorecardTable({ holes, activeHole, visibleNine, playerName
 				}
 
 				const label = index === 0 ? "Front 9" : "Back 9";
-				const summary = summarize(nine);
 				const par = nine.reduce((sum, hole) => sum + hole.par, 0);
 
 				return (
@@ -90,17 +90,25 @@ export function RoundScorecardTable({ holes, activeHole, visibleNine, playerName
 										</tr>
 									);
 								})}
-								<tr className="round-scorecard-strokes">
-									<th scope="row" aria-label={playerName} title={playerName}>
-										{playerInitials || "Strokes"}
-									</th>
-									{nine.map((hole) => (
-										<td key={hole.hole_number} data-current={hole.hole_number === activeHole || undefined}>
-											{hole.strokes ?? <BlankScore />}
-										</td>
-									))}
-									<td>{summary.played ? summary.strokes : <BlankScore />}</td>
-								</tr>
+								{players.map((player) =>
+								{
+									const playerNine = player.holes.slice(index * 9, index * 9 + 9);
+									const summary = summarize(playerNine);
+
+									return (
+										<tr className="round-scorecard-strokes" key={player.id}>
+											<th scope="row" aria-label={player.name} title={player.name}>
+												{getPlayerInitials(player.name) || "Strokes"}
+											</th>
+											{playerNine.map((hole) => (
+												<td key={hole.hole_number} data-current={hole.hole_number === activeHole || undefined}>
+													{hole.strokes ?? <BlankScore />}
+												</td>
+											))}
+											<td>{summary.played ? summary.strokes : <BlankScore />}</td>
+										</tr>
+									);
+								})}
 							</tbody>
 						</table>
 					</div>
