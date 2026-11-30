@@ -14,7 +14,14 @@ const roundColumns = `
 		FROM round_players p WHERE p.round_id = r.id) AS players,
 	COALESCE((SELECT json_agg(json_build_object('player_id', s.player_id,
 		'hole_number', s.hole_number, 'strokes', s.strokes) ORDER BY s.player_id, s.hole_number)
-		FROM round_scores s WHERE s.round_id = r.id), '[]') AS scores`;
+		FROM round_scores s WHERE s.round_id = r.id), '[]') AS scores,
+	COALESCE((SELECT json_agg(json_build_object('id', s.id, 'player_id', s.player_id,
+		'name', s.name, 'kind', s.kind, 'position', s.position) ORDER BY s.player_id, s.position)
+		FROM round_player_stats s WHERE s.round_id = r.id), '[]') AS stats,
+	COALESCE((SELECT json_agg(json_build_object('stat_id', v.stat_id, 'player_id', v.player_id,
+		'hole_number', v.hole_number, 'kind', v.kind,
+		'numeric_value', v.numeric_value, 'boolean_value', v.boolean_value))
+		FROM round_stat_values v WHERE v.round_id = r.id), '[]') AS stat_values`;
 
 export async function getRounds(userId: string, active: boolean): Promise<GolfRound[]>
 {

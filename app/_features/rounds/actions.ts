@@ -11,6 +11,7 @@ import {
 import type { Result } from "./operations";
 import { saveRoundSettings as saveRoundSettingsOperation } from "./player-operations";
 import type { RoundSettingsInput } from "./types";
+import { saveStatValue as saveStatValueOperation } from "./stat-operations";
 
 function invalidate(roundId: number)
 {
@@ -43,6 +44,17 @@ export async function saveScore(
 export async function saveRoundSettings(roundId: number, input: RoundSettingsInput): Promise<Result>
 {
 	return saveRoundSettingsOperation(roundId, input, invalidate);
+}
+
+export async function saveStatValue(
+	roundId: number,
+	playerId: number,
+	statId: number,
+	hole: number,
+	value: number | boolean | null,
+): Promise<Result>
+{
+	return saveStatValueOperation(roundId, playerId, statId, hole, value, invalidate);
 }
 
 export async function closeRound(roundId: number, operation: "finish" | "discard"): Promise<Result>

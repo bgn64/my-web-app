@@ -63,7 +63,7 @@ identifies samples without decorating their names.
 Existing rounds keep their original course snapshots; start a new round to see updated names and locations.
 The command does not create accounts, rounds, or personal stats.
 
-The database separates discovery (`courses`), reusable scorecard details (`course_scorecards`, `course_holes`, `course_tees`, `course_yardages`, `course_tee_ratings`), and played rounds (`golf_rounds`, `round_players`, `round_scores`). Catalog metadata owns course name/location; hydration never overwrites it. Physical tees share yardages across separate gender-specific rating records.
+The database separates discovery (`courses`), reusable scorecard details (`course_scorecards`, `course_holes`, `course_tees`, `course_yardages`, `course_tee_ratings`), and played rounds (`golf_rounds`, `round_players`, `round_scores`, `round_player_stats`, `round_stat_values`). Catalog metadata owns course name/location; hydration never overwrites it. Physical tees share yardages across separate gender-specific rating records.
 
 The course picker searches names and locations on the server, returning 50 entries per page. It displays only catalog metadata, never hole counts or cache status; catalog queries do not read reusable scorecards. Unreliable bulk hole counts are not imported. Browsing does not fetch details. **Start round** calls the centralized server-only `requireCourseScorecard` service, which fetches `https://api.opengolfapi.org/api/v1/courses/{id}` only when there is no successful cached scorecard.
 
@@ -109,16 +109,36 @@ saving and asks before discarding a changed draft; refresh/close also warns abou
 A failed save keeps the draft available for retry. If players changed elsewhere, saving is rejected
 instead of overwriting that newer roster. Each player has independent scores and totals.
 
+Each player can configure optional round-specific stats using their dotted **Add Stat** row.
+Enter a plain-text name (1–80 characters after trimming) and choose **Numerical** or **Yes / No**.
+Duplicate names are allowed; each stat is independent. Names and types cannot be edited.
+Stat additions/removals share the settings draft and **Save** button; removal requires confirmation
+and deletes that stat's values only on Save. Removing a guest also deletes their stats.
+New stats start blank on every hole, including holes already played. Saved stat changes appear
+immediately when you return to scoring, including in owner-only rounds.
+
+Stats appear as rows beneath their player in active and completed scorecards, with shortened
+labels and full accessible names. Edit them in the existing player/hole score sheet:
+tap a blank numeric value to enter 0, then tap to increment up to 99; tap a blank Yes / No
+value to enter a check, then tap to toggle check/cross. The separate clear button returns
+either type to blank. Zero and a cross are entered values, not blanks.
+Stats autosave and retry alongside strokes; finishing and opening settings wait for both.
+Each OUT/IN stat total appears only after every hole in that nine has a value for that stat.
+Numerical totals sum values; Yes / No totals count checks. Stats do not affect stroke totals
+or prevent finishing an incomplete round. Presets and cross-round stat aggregation are not included.
+
 Finish a round even if some players' holes are blank, or discard the entire active round. Completed
 rounds appear under **Rounds** and show every remaining player's scorecard and totals without editing
 controls. Play and Rounds overview cards stay focused on the owner's score. Stroke subtotals and
 relative-to-par values include only scored holes. Round scorecards retain snapshots of course details
-from when the round started. Offline play, guest account linking/invitations, stats configuration,
+from when the round started. Offline play, guest account linking/invitations,
 course management, and editing completed rounds are not included.
 
 The additive multiplayer migration assigns all existing active and completed scores to the owner
 without changing course snapshots. Apply it with the normal migration command before running the
 updated app. Reverting it is blocked while guest participants exist, to prevent silent score loss.
+The additive stats migration also preserves existing rounds and their scores; apply it before
+running the stats-enabled app. Reverting stat storage is blocked while stat definitions exist.
 
 ## Checks
 

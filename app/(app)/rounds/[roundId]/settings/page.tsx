@@ -49,12 +49,21 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
 				<h1>Round settings</h1>
 			</div>
 			<RoundSettings
-				key={`${id}:${JSON.stringify(round.players.map((player) => [player.id, player.name]))}`}
+				key={`${id}:${JSON.stringify(round.players.map((player) => [
+					player.id,
+					player.name,
+					player.stats.map((stat) => [stat.id, stat.name, stat.kind]),
+				]))}`}
 				roundId={id}
-				players={round.players.map(({ id, name, isOwner }) => ({
+				players={round.players.map(({ id, name, isOwner, stats }) => ({
 					id,
 					name,
 					isOwner,
+					stats: stats.map(({ id, name, kind }) => ({
+						id,
+						name,
+						kind,
+					})),
 				}))}
 				returnHole={returnHole}
 			/>

@@ -10,11 +10,18 @@ type SaveResult = {
 	error: string;
 };
 type SaveScore = (playerId: number, hole: number, strokes: number | null) => Promise<SaveResult>;
+type SaveStat = (playerId: number, statId: number, hole: number, value: number | boolean | null) => Promise<SaveResult>;
 type PendingScore = {
 	playerId: number;
 	hole: number;
-	strokes: number | null;
-};
+} & ({
+	kind: "stroke";
+	value: number | null;
+} | {
+	kind: "stat";
+	statId: number;
+	value: number | boolean | null;
+});
 type Snapshot = {
 	hasUnsavedChanges: boolean;
 	error: string | null;
@@ -24,6 +31,7 @@ type Snapshot = {
 export class ScoreSaveQueue
 {
 	private readonly saveScore: SaveScore;
+	private readonly saveStat?: SaveStat;
 	private readonly scores = new Map<string, PendingScore>();
 	private readonly listeners = new Set<() => void>();
 	private snapshot: Snapshot = {
@@ -33,9 +41,10 @@ export class ScoreSaveQueue
 	private worker: Promise<void> | null = null;
 	private paused = false;
 
-	constructor(saveScore: SaveScore)
+	constructor(saveScore: SaveScore, saveStat?: SaveStat)
 	{
 		this.saveScore = saveScore;
+		this.saveStat = saveStat;
 	}
 
 	getSnapshot = () => this.snapshot;
@@ -52,12 +61,33 @@ export class ScoreSaveQueue
 
 	enqueue(playerId: number, hole: number, strokes: number | null)
 	{
-		const key = `${playerId}:${hole}`;
+		const key = `stroke:${playerId}:${hole}`;
 		this.scores.delete(key);
 		this.scores.set(key, {
 			playerId,
 			hole,
-			strokes,
+			kind: "stroke",
+			value: strokes,
+		});
+		this.publish();
+		this.start();
+	}
+
+	enqueueStat(playerId: number, statId: number, hole: number, value: number | boolean | null)
+	{
+		if (!this.saveStat)
+		{
+			throw new Error("Stat saving has not been configured.");
+		}
+
+		const key = `stat:${playerId}:${statId}:${hole}`;
+		this.scores.delete(key);
+		this.scores.set(key, {
+			kind: "stat",
+			playerId,
+			statId,
+			hole,
+			value,
 		});
 		this.publish();
 		this.start();
@@ -153,11 +183,25 @@ export class ScoreSaveQueue
 				return;
 			}
 
-			const [key, { playerId, hole, strokes }] = next;
+			const [key, mutation] = next;
 
 			try
 			{
-				const result = await this.saveScore(playerId, hole, strokes);
+				let result: SaveResult;
+
+				if (mutation.kind === "stroke")
+				{
+					result = await this.saveScore(mutation.playerId, mutation.hole, mutation.value);
+				}
+				else
+				{
+					if (!this.saveStat)
+					{
+						throw new Error("Stat saving has not been configured.");
+					}
+
+					result = await this.saveStat(mutation.playerId, mutation.statId, mutation.hole, mutation.value);
+				}
 
 				if (!result.ok)
 				{
@@ -167,13 +211,14 @@ export class ScoreSaveQueue
 			}
 			catch (error)
 			{
-				console.error("Could not save score:", error);
-				this.publish("Score not saved. Check your connection and try again.");
+				const noun = mutation.kind === "stroke" ? "score" : "stat";
+				console.error(`Could not save ${noun}:`, error);
+				this.publish(`${mutation.kind === "stroke" ? "Score" : "Stat"} not saved. Check your connection and try again.`);
 				return;
 			}
 
 			// An older acknowledgment must not clear a newer score for this player and hole.
-			if (this.scores.get(key)?.strokes === strokes)
+			if (this.scores.get(key)?.value === mutation.value)
 			{
 				this.scores.delete(key);
 			}

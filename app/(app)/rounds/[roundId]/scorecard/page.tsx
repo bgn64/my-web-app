@@ -40,7 +40,11 @@ export default async function ScorecardPage({ params, searchParams }: ScorecardP
 
 	const requestedHole = parseId((await searchParams).hole ?? "");
 	const initialHole = requestedHole && requestedHole <= round.snapshot.scorecard.holeCount ? requestedHole : 1;
-	const rosterKey = JSON.stringify(round.players.map((player) => [player.id, player.name]));
+	const configurationKey = JSON.stringify(round.players.map((player) => [
+		player.id,
+		player.name,
+		player.stats.map((stat) => [stat.id, stat.name, stat.kind, stat.position]),
+	]));
 
 	return (
 		<div className="page scorecard-page">
@@ -49,7 +53,7 @@ export default async function ScorecardPage({ params, searchParams }: ScorecardP
 				<p>{round.course_location}</p>
 			</div>
 			<RoundScoring
-				key={`${id}:${rosterKey}`}
+				key={`${id}:${configurationKey}`}
 				roundId={id}
 				initialPlayers={round.players}
 				initialHole={initialHole}

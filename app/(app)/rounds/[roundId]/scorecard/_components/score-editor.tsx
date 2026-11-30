@@ -5,27 +5,41 @@
 
 import { useRef } from "react";
 import type { KeyboardEvent, RefObject, SyntheticEvent } from "react";
-import type { RoundHole } from "../../../../../_features/rounds/types";
+import type { RoundHole, RoundStat } from "../../../../../_features/rounds/types";
 import type { summarize } from "../../../../../_features/rounds/golf-summary";
 import { HoleInfo } from "./hole-navigation";
 import { PlayerScoreRow } from "./player-score-row";
 import { ScoreSaveStatus } from "./score-save-status";
 import { useRoundDialog } from "../../_components/use-round-dialog";
+import { StatEntry } from "./stat-entry";
 
 type ScoreEditorProps = {
 	hole: RoundHole;
 	playerName: string;
+	stats: RoundStat[];
 	summary: ReturnType<typeof summarize>;
 	triggerRef: RefObject<HTMLButtonElement | null>;
 	saveError: string | null;
 	onRetry: () => void;
 	onSave: (strokes: number | null) => void;
+	onSaveStat: (statId: number, value: number | boolean | null) => void;
 	onClose: () => void;
 };
 
 const strokeOptions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
-export function ScoreEditor({ hole, playerName, summary, triggerRef, saveError, onRetry, onSave, onClose }: ScoreEditorProps)
+export function ScoreEditor({
+	hole,
+	playerName,
+	stats,
+	summary,
+	triggerRef,
+	saveError,
+	onRetry,
+	onSave,
+	onSaveStat,
+	onClose,
+}: ScoreEditorProps)
 {
 	const title = useRef<HTMLHeadingElement>(null);
 	const dialog = useRoundDialog(triggerRef, title);
@@ -80,6 +94,14 @@ export function ScoreEditor({ hole, playerName, summary, triggerRef, saveError, 
 					))}
 				</div>
 			</div>
+			{stats.length > 0 && (
+				<section className="score-editor-stats" aria-label={`${playerName}'s stats on hole ${hole.hole_number}`}>
+					<span className="eyebrow">STATS</span>
+					{stats.map((stat) => (
+						<StatEntry key={stat.id} stat={stat} hole={hole.hole_number} onSave={onSaveStat} />
+					))}
+				</section>
+			)}
 			<div className="score-editor-footer">
 				<ScoreSaveStatus error={saveError} onRetry={onRetry} />
 				<button type="button" className="button button-primary full-width" onClick={onClose}>

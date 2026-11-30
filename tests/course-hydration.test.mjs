@@ -447,7 +447,7 @@ test("extra holes stay in the raw cache but not the complete golf snapshot; cata
 		)).rows[0];
 		assert.equal(row.course_id, null);
 		assert.deepEqual(row.snapshot, snapshot);
-		const displayed = presentRound(row);
+		const displayed = presentRound({ ...row, stats: [], stat_values: [] });
 		assert.equal(displayed.course_name, "Renamed");
 		assert.equal(displayed.players[0].holes[0].strokes, 3);
 		assert.equal(displayed.players[0].holes[1].strokes, null);

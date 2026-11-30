@@ -15,6 +15,8 @@ test("snapshot presentation reads only historical golf data and separate scores"
 			started_at: new Date(),
 			finished_at: null,
 			snapshot,
+			stats: [],
+			stat_values: [],
 			players: [{
 				id: 7,
 				position: 1,
@@ -84,6 +86,8 @@ test("invalid snapshot versions, golfing fields, and missing/invalid scores fail
 		}));
 		assert.throws(() => presentRound({
 			snapshot,
+			stats: [],
+			stat_values: [],
 			players: [{
 				id: 7,
 				position: 1,
@@ -111,7 +115,7 @@ test("players with identical names have independent hole scores and stable order
 		hole_number: hole.hole_number,
 		strokes: hole.hole_number === 1 ? player.id : null,
 	})));
-	const round = presentRound({ id: 1, snapshot, players, scores });
+	const round = presentRound({ id: 1, snapshot, players, scores, stats: [], stat_values: [] });
 
 	assert.deepEqual(round.players.map((player) => player.id), [7, 9]);
 	assert.equal(round.players[0].isOwner, true);
@@ -119,7 +123,13 @@ test("players with identical names have independent hole scores and stable order
 	assert.equal(round.players[0].holes[0].strokes, 7);
 	assert.equal(round.players[1].holes[0].strokes, 9);
 
-	assert.throws(() => presentRound({ snapshot, players, scores: scores.slice(1) }), /invalid or missing/);
+	assert.throws(() => presentRound({
+		snapshot,
+		players,
+		scores: scores.slice(1),
+		stats: [],
+		stat_values: [],
+	}), /invalid or missing/);
 	assert.throws(() => presentRound({ snapshot, players: players.slice(0, 1), scores }), /invalid or missing/);
 	assert.throws(() => presentRound({
 		snapshot,

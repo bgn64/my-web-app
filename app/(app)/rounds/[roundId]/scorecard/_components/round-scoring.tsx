@@ -7,9 +7,10 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { closeRound, saveScore } from "../../../../../_features/rounds/actions";
+import { closeRound, saveScore, saveStatValue } from "../../../../../_features/rounds/actions";
 import type { RoundPlayer } from "../../../../../_features/rounds/types";
 import { summarize } from "../../../../../_features/rounds/golf-summary";
+import { updateStatValue } from "../../../../../_features/rounds/golf-stats";
 import { RoundScorecardTable } from "../../_components/round-scorecard-table";
 import { ScoreSaveQueue } from "./score-save-queue";
 import { HoleNavigation } from "./hole-navigation";
@@ -43,7 +44,7 @@ function useUnsavedScoreWarning(saveQueue: ScoreSaveQueue)
 				return;
 			}
 
-			if (!window.confirm("Your scores have not been saved yet. Leave this page?"))
+			if (!window.confirm("Your scores or stats have not been saved yet. Leave this page?"))
 			{
 				event.preventDefault();
 			}
@@ -77,7 +78,10 @@ export function RoundScoring({ roundId, initialPlayers, initialHole }: RoundScor
 	} | null>(null);
 	const editorTrigger = useRef<HTMLButtonElement>(null);
 	const [saveQueue] = useState(() =>
-		new ScoreSaveQueue((playerId, hole, strokes) => saveScore(roundId, playerId, hole, strokes)));
+		new ScoreSaveQueue(
+			(playerId, hole, strokes) => saveScore(roundId, playerId, hole, strokes),
+			(playerId, statId, hole, value) => saveStatValue(roundId, playerId, statId, hole, value),
+		));
 	const { error: saveError } = useSyncExternalStore(saveQueue.subscribe, saveQueue.getSnapshot, saveQueue.getSnapshot);
 	const [closing, setClosing] = useState<"finish" | "discard" | null>(null);
 	const [operationPending, setPending] = useState(false);
@@ -127,6 +131,32 @@ export function RoundScoring({ roundId, initialPlayers, initialHole }: RoundScor
 		saveQueue.enqueue(editing.playerId, current.hole_number, strokes);
 	}
 
+	function handleSaveStat(statId: number, value: number | boolean | null)
+	{
+		if (!editing || closingInFlight.current)
+		{
+			return;
+		}
+
+		const player = latestPlayers.current.find((entry) => entry.id === editing.playerId);
+		const stat = player?.stats.find((entry) => entry.id === statId);
+		const holeNumber = player?.holes[editing.holeIndex].hole_number;
+
+		if (!player || !stat || holeNumber === undefined)
+		{
+			throw new Error("The edited stat or player is no longer in this round.");
+		}
+
+		const updatedStat = updateStatValue(stat, holeNumber, value);
+		const updated = latestPlayers.current.map((entry) => entry.id === player.id ? {
+			...entry,
+			stats: entry.stats.map((item) => item.id === statId ? updatedStat : item),
+		} : entry);
+		latestPlayers.current = updated;
+		setPlayers(updated);
+		saveQueue.enqueueStat(player.id, statId, holeNumber, value);
+	}
+
 	async function handleClose()
 	{
 		if (!closing || closingInFlight.current)
@@ -143,7 +173,7 @@ export function RoundScoring({ roundId, initialPlayers, initialHole }: RoundScor
 		{
 			if (closing === "finish" && !await saveQueue.flush())
 			{
-				setCloseError("Some scores could not be saved. Choose Keep playing, then Retry before finishing.");
+				setCloseError("Some scores or stats could not be saved. Choose Keep playing, then Retry before finishing.");
 				return;
 			}
 
@@ -219,7 +249,7 @@ export function RoundScoring({ roundId, initialPlayers, initialHole }: RoundScor
 
 		if (!await saveQueue.flush())
 		{
-			setSettingsError("Save your pending scores using Retry before opening round settings.");
+			setSettingsError("Save your pending scores and stats using Retry before opening round settings.");
 			closingInFlight.current = false;
 			setPending(false);
 			return;
@@ -280,11 +310,13 @@ export function RoundScoring({ roundId, initialPlayers, initialHole }: RoundScor
 				<ScoreEditor
 					hole={hole}
 					playerName={editingPlayer.name}
+					stats={editingPlayer.stats}
 					summary={summarize(editingPlayer.holes)}
 					triggerRef={editorTrigger}
 					saveError={saveError}
 					onRetry={handleRetry}
 					onSave={save}
+					onSaveStat={handleSaveStat}
 					onClose={() => setEditing(null)}
 				/>
 			)}

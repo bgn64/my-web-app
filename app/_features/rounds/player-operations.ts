@@ -9,12 +9,17 @@ import type { PoolClient } from "pg";
 import { getDb } from "../../_lib/db";
 import { getSession } from "../auth/session";
 import type { Result } from "./operations";
-import type { GuestPlayerSettings, RoundSettingsInput } from "./types";
+import type { GuestPlayerSettings, RoundSettingsInput, StatSettings } from "./types";
+import { isStatKind, isStatName } from "./golf-stats";
 
 type StoredGuest = {
 	id: number;
 	position: number;
 	name: string;
+};
+type StoredStat = StatSettings & {
+	id: number;
+	position: number;
 };
 
 function isId(value: unknown): value is number
@@ -26,7 +31,36 @@ function isGuest(value: unknown): value is GuestPlayerSettings
 {
 	return typeof value === "object" && value !== null && "id" in value && "name" in value &&
 		(value.id === null || isId(value.id)) && typeof value.name === "string" &&
-		Array.from(value.name.trim()).length >= 1 && Array.from(value.name.trim()).length <= 80;
+		Array.from(value.name.trim()).length >= 1 && Array.from(value.name.trim()).length <= 80 &&
+		(!("clientId" in value) || value.clientId === undefined || (value.id === null && typeof value.clientId === "string" &&
+			/^new-[1-9]\d*$/.test(value.clientId)));
+}
+
+function isStatSettings(value: unknown): value is StatSettings
+{
+	return typeof value === "object" && value !== null && "id" in value && "playerId" in value &&
+		"name" in value && "kind" in value && (value.id === null || isId(value.id)) &&
+		(isId(value.playerId) || (typeof value.playerId === "string" && /^new-[1-9]\d*$/.test(value.playerId))) &&
+		isStatName(value.name) && isStatKind(value.kind);
+}
+
+function isStatDraft(initial: unknown, draft: unknown): boolean
+{
+	if (initial === undefined && draft === undefined)
+	{
+		return true;
+	}
+
+	if (!Array.isArray(initial) || !Array.isArray(draft) ||
+		!initial.every(isStatSettings) || !draft.every(isStatSettings) ||
+		!initial.every((stat) => isId(stat.id) && isId(stat.playerId)))
+	{
+		return false;
+	}
+
+	const initialIds = initial.map((stat) => stat.id);
+	const retainedIds = draft.filter((stat) => stat.id !== null).map((stat) => stat.id);
+	return new Set(initialIds).size === initialIds.length && new Set(retainedIds).size === retainedIds.length;
 }
 
 function isSettingsInput(value: unknown): value is RoundSettingsInput
@@ -34,16 +68,18 @@ function isSettingsInput(value: unknown): value is RoundSettingsInput
 	if (typeof value !== "object" || value === null || !("initialPlayers" in value) || !("players" in value) ||
 		!Array.isArray(value.initialPlayers) || !Array.isArray(value.players) ||
 		value.initialPlayers.length > 3 || value.players.length > 3 ||
-		!value.initialPlayers.every(isGuest) || !value.players.every(isGuest))
+		!value.initialPlayers.every(isGuest) || !value.players.every(isGuest) ||
+		!isStatDraft("initialStats" in value ? value.initialStats : undefined, "stats" in value ? value.stats : undefined))
 	{
 		return false;
 	}
 
 	const initialIds = value.initialPlayers.map((player) => player.id);
 	const savedIds = value.players.filter((player) => player.id !== null).map((player) => player.id);
+	const clientIds = value.players.flatMap((player) => player.clientId === undefined ? [] : [player.clientId]);
 
 	return initialIds.every(isId) && new Set(initialIds).size === initialIds.length &&
-		new Set(savedIds).size === savedIds.length;
+		new Set(savedIds).size === savedIds.length && new Set(clientIds).size === clientIds.length;
 }
 
 async function addGuest(client: PoolClient, roundId: number, position: number, name: string)
@@ -60,6 +96,80 @@ async function addGuest(client: PoolClient, roundId: number, position: number, n
 		 jsonb_array_elements(r.snapshot->'scorecard'->'holes') h WHERE r.id = $1`,
 		[roundId, player.rows[0].id],
 	);
+	return player.rows[0].id;
+}
+
+function sameStat(stored: StatSettings, draft: Omit<StatSettings, "playerId"> & {
+	playerId: number | string | undefined;
+})
+{
+	return stored.id === draft.id && stored.playerId === draft.playerId &&
+		stored.name === draft.name.trim() && stored.kind === draft.kind;
+}
+
+async function applyStats(
+	client: PoolClient,
+	roundId: number,
+	stats: StatSettings[],
+	current: StoredStat[],
+	newPlayers: Map<string, number>,
+): Promise<Result>
+{
+	const { rows: players } = await client.query<{
+		id: number;
+	}>("SELECT id FROM round_players WHERE round_id = $1", [roundId]);
+	const resolved = stats.map((stat) => ({
+		...stat,
+		playerId: typeof stat.playerId === "string" ? newPlayers.get(stat.playerId) : stat.playerId,
+	}));
+
+	if (resolved.some((stat) => !players.some((player) => player.id === stat.playerId) ||
+		(stat.id !== null && !current.some((stored) => sameStat(stored, stat)))))
+	{
+		return {
+			ok: false,
+			error: "Invalid stat settings. Stats must belong to this player; saved names and types cannot be edited.",
+		};
+	}
+
+	const keptIds = resolved.flatMap((stat) => stat.id === null ? [] : [stat.id]);
+	await client.query(
+		"DELETE FROM round_player_stats WHERE round_id = $1 AND NOT (id = ANY($2::int[]))",
+		[roundId, keptIds],
+	);
+	const positions = new Map<number, number>();
+
+	for (const stat of current.filter((stat) => keptIds.includes(stat.id)))
+	{
+		const playerId = Number(stat.playerId);
+		positions.set(playerId, Math.max(positions.get(playerId) ?? 0, stat.position));
+	}
+
+	for (const stat of resolved)
+	{
+		if (stat.id !== null)
+		{
+			continue;
+		}
+
+		const playerId = stat.playerId;
+
+		if (playerId === undefined)
+		{
+			throw new Error("Validated stat has no player.");
+		}
+
+		const position = (positions.get(playerId) ?? 0) + 1;
+		await client.query(
+			"INSERT INTO round_player_stats (round_id, player_id, position, name, kind) VALUES ($1, $2, $3, $4, $5)",
+			[roundId, playerId, position, stat.name.trim(), stat.kind],
+		);
+		positions.set(playerId, position);
+	}
+
+	return {
+		ok: true,
+	};
 }
 
 async function applySettings(client: PoolClient, roundId: number, input: RoundSettingsInput): Promise<Result>
@@ -95,12 +205,41 @@ async function applySettings(client: PoolClient, roundId: number, input: RoundSe
 		};
 	}
 
+	let currentStats: StoredStat[] = [];
+
+	if (input.initialStats !== undefined)
+	{
+		const result = await client.query<StoredStat>(
+			`SELECT id, player_id AS "playerId", position, name, kind FROM round_player_stats
+			 WHERE round_id = $1 ORDER BY player_id, position`,
+			[roundId],
+		);
+		currentStats = result.rows;
+		const initial = input.initialStats;
+
+		if (currentStats.length !== initial.length ||
+			currentStats.some((stat) => !initial.some((entry) => sameStat(stat, entry))) ||
+			currentStats.some((stat) =>
+			{
+				const savedOrder = currentStats.filter((entry) => entry.playerId === stat.playerId).map((entry) => entry.id);
+				const initialOrder = initial.filter((entry) => entry.playerId === stat.playerId).map((entry) => entry.id);
+				return savedOrder.join(",") !== initialOrder.join(",");
+			}))
+		{
+			return {
+				ok: false,
+				error: "Round stats changed elsewhere. Reload settings before saving to avoid overwriting those changes.",
+			};
+		}
+	}
+
 	const keptIds = input.players.flatMap((player) => player.id === null ? [] : [player.id]);
 	await client.query(
 		"DELETE FROM round_players WHERE round_id = $1 AND position > 1 AND NOT (id = ANY($2::int[]))",
 		[roundId, keptIds],
 	);
 	const positions = new Set(current.filter((player) => keptIds.includes(player.id)).map((player) => player.position));
+	const newPlayers = new Map<string, number>();
 
 	for (const player of input.players)
 	{
@@ -116,8 +255,19 @@ async function applySettings(client: PoolClient, roundId: number, input: RoundSe
 			throw new Error("No guest position available for validated round settings.");
 		}
 
-		await addGuest(client, roundId, position, player.name);
+		const playerId = await addGuest(client, roundId, position, player.name);
+
+		if (player.clientId !== undefined)
+		{
+			newPlayers.set(player.clientId, playerId);
+		}
+
 		positions.add(position);
+	}
+
+	if (input.stats !== undefined)
+	{
+		return applyStats(client, roundId, input.stats, currentStats, newPlayers);
 	}
 
 	return {
@@ -145,7 +295,7 @@ export async function saveRoundSettings(
 	{
 		return {
 			ok: false,
-			error: "Invalid settings. Use up to 3 guests with names between 1 and 80 characters.",
+			error: "Invalid settings. Use up to 3 guests and player/stat names between 1 and 80 characters with valid stat types.",
 		};
 	}
 

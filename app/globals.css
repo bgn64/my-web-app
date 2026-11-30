@@ -316,6 +316,168 @@ input::placeholder {
 .settings-player
 {
 	min-height: 78px;
+	flex-wrap: wrap;
+}
+.settings-stat-list
+{
+	display: grid;
+	gap: 8px;
+	flex: 0 0 calc(100% - 56px);
+	min-width: 0;
+	margin-left: 56px;
+}
+.settings-stat
+{
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	min-height: 54px;
+	padding: 6px 12px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: var(--raised);
+	text-align: start;
+}
+.settings-stat-copy
+{
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.settings-stat-copy span, .settings-stat-copy small
+{
+	display: block;
+}
+.settings-stat-copy small
+{
+	margin-top: 4px;
+	color: var(--muted);
+	font-size: 12px;
+}
+.add-stat
+{
+	border-style: dotted;
+	background: transparent;
+	color: var(--accent);
+	font-size: 14px;
+}
+.add-stat span
+{
+	font-size: 22px;
+}
+.stat-kind-options
+{
+	display: grid;
+	gap: 12px;
+	margin: 0 0 16px;
+	padding: 12px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+}
+.stat-kind-options label
+{
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 44px;
+}
+.stat-kind-options input
+{
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	padding: 0;
+	accent-color: var(--accent);
+}
+.scorecard-stat-name
+{
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.round-scorecard-stat td[data-entered], .stat-entry-value[data-entered]
+{
+	background: #233b46;
+	color: var(--ink);
+}
+.round-scorecard-stat td[data-current]
+{
+	background: var(--accent);
+	color: var(--accent-ink);
+}
+.stat-true
+{
+	color: var(--accent);
+}
+.stat-false
+{
+	color: #ff9b9b;
+}
+.stat-true svg, .stat-false svg, .stat-entry-clear svg
+{
+	width: 18px;
+	height: 18px;
+	vertical-align: middle;
+}
+.round-scorecard-stat [data-current] .stat-true
+{
+	color: #11623e;
+}
+.round-scorecard-stat [data-current] .stat-false
+{
+	color: #a32825;
+}
+.score-editor-stats
+{
+	padding: 12px 20px 20px;
+	border-block-start: 1px solid var(--line);
+}
+.stat-entry
+{
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 6px 12px;
+	margin-top: 10px;
+}
+.stat-entry-name
+{
+	overflow-wrap: anywhere;
+	font-size: 14px;
+}
+.stat-entry-controls
+{
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	width: 96px;
+}
+.stat-entry-value
+{
+	display: grid;
+	place-items: center;
+	width: 52px;
+	min-height: 46px;
+	border: 1px solid var(--line);
+	border-radius: 9px;
+	background: transparent;
+	color: var(--muted);
+	font-size: 20px;
+	font-variant-numeric: tabular-nums;
+}
+.stat-entry-clear.text-button
+{
+	width: 44px;
+	padding: 10px;
+	color: var(--muted);
+}
+.stat-entry-limit
+{
+	grid-column: 1 / -1;
+	color: var(--muted);
+	font-size: 12px;
 }
 .settings-player-owner, .player-capacity
 {

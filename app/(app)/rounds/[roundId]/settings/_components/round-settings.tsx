@@ -8,13 +8,28 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { saveRoundSettings } from "../../../../../_features/rounds/actions";
-import type { GuestPlayerSettings, RoundPlayer } from "../../../../../_features/rounds/types";
+import type { GuestPlayerSettings, RoundPlayer, StatKind, StatSettings } from "../../../../../_features/rounds/types";
 import { PlayerIdentity } from "../../_components/player-identity";
 import { PlayerDialog } from "./player-dialog";
+import { StatDialog } from "./stat-dialog";
 
-type SettingsPlayer = Pick<RoundPlayer, "id" | "name" | "isOwner">;
-type DraftPlayer = Omit<SettingsPlayer, "id"> & {
+type SettingsStat = {
+	id: number;
+	name: string;
+	kind: StatKind;
+};
+type SettingsPlayer = Pick<RoundPlayer, "id" | "name" | "isOwner"> & {
+	stats: SettingsStat[];
+};
+type DraftPlayer = Omit<SettingsPlayer, "id" | "stats"> & {
 	id: number | string;
+	stats: (Omit<SettingsStat, "id"> & {
+		id: number | string;
+	})[];
+};
+type StatEditor = {
+	playerId: number | string;
+	statId?: number | string;
 };
 type PlayerEditor = {
 	operation: "add";
@@ -33,7 +48,18 @@ function guestSettings(players: DraftPlayer[]): GuestPlayerSettings[]
 	return players.filter((player) => !player.isOwner).map((player) => ({
 		id: typeof player.id === "number" ? player.id : null,
 		name: player.name,
+		clientId: typeof player.id === "string" ? player.id : undefined,
 	}));
+}
+
+function statSettings(players: DraftPlayer[]): StatSettings[]
+{
+	return players.flatMap((player) => player.stats.map((stat) => ({
+		id: typeof stat.id === "number" ? stat.id : null,
+		playerId: player.id,
+		name: stat.name,
+		kind: stat.kind,
+	})));
 }
 
 function useUnsavedSettingsWarning(hasChanges: boolean, pending: boolean, onDiscard: () => void)
@@ -139,24 +165,29 @@ export function RoundSettings({ roundId, players, returnHole }: RoundSettingsPro
 {
 	const [draft, setDraft] = useState<DraftPlayer[]>(players);
 	const [editor, setEditor] = useState<PlayerEditor | null>(null);
+	const [statEditor, setStatEditor] = useState<StatEditor | null>(null);
 	const [pending, setPending] = useState(false);
 	const [isSaved, setIsSaved] = useState(false);
 	const [isNavigating, startNavigation] = useTransition();
 	const [error, setError] = useState("");
 	const inFlight = useRef(false);
 	const nextPlayerId = useRef(1);
+	const nextStatId = useRef(1);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const saveButton = useRef<HTMLButtonElement>(null);
 	const focusAfterDraftChange = useRef<string | null>(null);
 	const router = useRouter();
 	const isBusy = pending || isNavigating;
 	const hasChanges = !isSaved && JSON.stringify(draft) !== JSON.stringify(players);
-	const rosterKey = draft.map((player) => player.id).join(",");
+	const rosterKey = draft.map((player) => `${player.id}:${player.stats.map((stat) => stat.id).join(",")}`).join(";");
+	const statPlayer = draft.find((player) => player.id === statEditor?.playerId);
+	const editedStat = statPlayer?.stats.find((stat) => stat.id === statEditor?.statId);
 
 	function handleDiscard()
 	{
 		setDraft(players);
 		setEditor(null);
+		setStatEditor(null);
 		setError("");
 	}
 
@@ -164,12 +195,12 @@ export function RoundSettings({ roundId, players, returnHole }: RoundSettingsPro
 
 	useEffect(() =>
 	{
-		if (!editor && focusAfterDraftChange.current !== null && focusAfterDraftChange.current !== rosterKey)
+		if (!editor && !statEditor && focusAfterDraftChange.current !== null && focusAfterDraftChange.current !== rosterKey)
 		{
 			focusAfterDraftChange.current = null;
 			saveButton.current?.focus({ preventScroll: true });
 		}
-	}, [editor, rosterKey]);
+	}, [editor, statEditor, rosterKey]);
 
 	function handleOpenEditor(nextEditor: PlayerEditor, button: HTMLButtonElement)
 	{
@@ -190,6 +221,7 @@ export function RoundSettings({ roundId, players, returnHole }: RoundSettingsPro
 				id: `new-${nextPlayerId.current++}`,
 				name,
 				isOwner: false,
+				stats: [],
 			}]);
 		}
 		else
@@ -201,6 +233,35 @@ export function RoundSettings({ roundId, players, returnHole }: RoundSettingsPro
 		setIsSaved(false);
 		setError("");
 		setEditor(null);
+	}
+
+	function handleOpenStat(nextEditor: StatEditor, button: HTMLButtonElement)
+	{
+		trigger.current = button;
+		setStatEditor(nextEditor);
+	}
+
+	function handleApplyStat(name: string, kind: StatKind)
+	{
+		if (!statEditor)
+		{
+			return;
+		}
+
+		const newStat = {
+			id: `stat-new-${nextStatId.current++}`,
+			name,
+			kind,
+		};
+		setDraft(draft.map((player) => player.id === statEditor.playerId ? {
+			...player,
+			stats: statEditor.statId === undefined ? [...player.stats, newStat] :
+				player.stats.filter((stat) => stat.id !== statEditor.statId),
+		} : player));
+		focusAfterDraftChange.current = rosterKey;
+		setIsSaved(false);
+		setError("");
+		setStatEditor(null);
 	}
 
 	async function handleSave()
@@ -221,6 +282,8 @@ export function RoundSettings({ roundId, players, returnHole }: RoundSettingsPro
 				const result = await saveRoundSettings(roundId, {
 					initialPlayers: guestSettings(players),
 					players: guestSettings(draft),
+					initialStats: statSettings(players),
+					stats: statSettings(draft),
 				});
 
 				if (!result.ok)
@@ -286,6 +349,42 @@ export function RoundSettings({ roundId, players, returnHole }: RoundSettingsPro
 								</svg>
 							</button>
 						)}
+						<div className="settings-stat-list" aria-label={`${player.name}'s stats`}>
+							{player.stats.map((stat) => (
+								<div className="settings-stat" key={stat.id}>
+									<div className="settings-stat-copy">
+										<span>{stat.name}</span>
+										<small>{stat.kind === "numeric" ? "Numerical" : "Yes / No"}</small>
+									</div>
+									<button
+										type="button"
+										className="text-button discard-button"
+										disabled={isBusy}
+										aria-label={`Remove ${stat.name} for ${player.name}`}
+										aria-haspopup="dialog"
+										onClick={(event) => handleOpenStat({
+											playerId: player.id,
+											statId: stat.id,
+										}, event.currentTarget)}
+									>
+										Remove
+									</button>
+								</div>
+							))}
+							<button
+								type="button"
+								className="settings-stat add-stat"
+								disabled={isBusy}
+								aria-label={`Add stat for ${player.name}`}
+								aria-haspopup="dialog"
+								onClick={(event) => handleOpenStat({
+									playerId: player.id,
+								}, event.currentTarget)}
+							>
+								<span aria-hidden="true">+</span>
+								Add Stat
+							</button>
+						</div>
 					</section>
 				))}
 				{draft.length < 4 ? (
@@ -328,6 +427,17 @@ export function RoundSettings({ roundId, players, returnHole }: RoundSettingsPro
 					fallbackFocusRef={saveButton}
 					onApply={handleApplyPlayer}
 					onClose={() => setEditor(null)}
+				/>
+			)}
+			{statEditor && statPlayer && (
+				<StatDialog
+					key={`${statPlayer.id}:${statEditor.statId ?? "add"}`}
+					playerName={statPlayer.name}
+					statName={editedStat?.name}
+					triggerRef={trigger}
+					fallbackFocusRef={saveButton}
+					onApply={handleApplyStat}
+					onClose={() => setStatEditor(null)}
 				/>
 			)}
 		</>

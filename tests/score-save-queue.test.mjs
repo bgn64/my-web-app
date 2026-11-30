@@ -12,18 +12,19 @@ function controlledQueue()
 {
 	const calls = [];
 	const requests = [];
-	const queue = new ScoreSaveQueue((playerId, hole, strokes) =>
+	function request(call)
 	{
-		calls.push({
-			playerId,
-			hole,
-			strokes,
-		});
+		calls.push(call);
 		return new Promise((resolve, reject) => requests.push({
 			resolve,
 			reject,
 		}));
-	});
+	}
+
+	const queue = new ScoreSaveQueue(
+		(playerId, hole, strokes) => request({ playerId, hole, strokes }),
+		(playerId, statId, hole, value) => request({ playerId, statId, hole, value }),
+	);
 
 	return {
 		queue,
@@ -72,6 +73,48 @@ test("rapid edits are coalesced and writes never overlap", async () =>
 		hasUnsavedChanges: false,
 		error: null,
 	});
+});
+
+test("mixed scores and duplicate-name stats retain independent latest values through failure and retry", async () =>
+{
+		const { queue, calls, complete } = controlledQueue();
+		queue.enqueue(1, 1, 4);
+		queue.enqueueStat(1, 10, 1, 0);
+		queue.enqueueStat(1, 10, 1, 1);
+		queue.enqueueStat(1, 11, 1, true);
+		queue.enqueueStat(1, 11, 1, false);
+		complete();
+		await setImmediate();
+		assert.deepEqual(calls[1], { playerId: 1, statId: 10, hole: 1, value: 1 });
+		queue.enqueueStat(1, 10, 1, 2);
+		complete({ ok: false, error: "Stat write failed" });
+		assert.equal(await queue.flush(), false);
+		queue.enqueueStat(1, 10, 1, null);
+		queue.retry();
+		assert.deepEqual(calls[2], { playerId: 1, statId: 11, hole: 1, value: false });
+		complete();
+		await setImmediate();
+		assert.deepEqual(calls[3], { playerId: 1, statId: 10, hole: 1, value: null });
+		complete();
+		assert.equal(await queue.flush(), true);
+});
+
+test("an older stat acknowledgement cannot drop newer edits; discard waits for the active stat", async () =>
+{
+		const { queue, calls, complete } = controlledQueue();
+		queue.enqueueStat(1, 10, 1, true);
+		queue.enqueueStat(1, 10, 1, false);
+		complete();
+		await setImmediate();
+		assert.deepEqual(calls[1], { playerId: 1, statId: 10, hole: 1, value: false });
+		queue.enqueue(1, 2, 4);
+		queue.enqueueStat(2, 12, 1, 0);
+		const pause = queue.pause();
+		complete();
+		await pause;
+		assert.equal(calls.length, 2);
+		queue.discardPending();
+		assert.equal(queue.getSnapshot().hasUnsavedChanges, false);
 });
 
 test("multiple holes keep their latest scores and clears", async () =>

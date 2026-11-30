@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import ts from "typescript";
 import pg from "pg";
 import { roundSnapshot } from "./fixtures/course.mjs";
+import * as golfStats from "../app/_features/rounds/golf-stats.ts";
 
 function operations(pool, userId)
 {
@@ -18,10 +19,11 @@ function operations(pool, userId)
 		"server-only": {},
 		"../../_lib/db": { getDb: () => pool },
 		"../auth/session": { getSession: async () => userId ? { user: { id: userId } } : null },
+		"./golf-stats": golfStats,
 	};
 	const exports = {};
 
-	for (const file of ["player-operations", "operations"])
+	for (const file of ["player-operations", "operations", "stat-operations"])
 	{
 		const source = readFileSync(new URL(`../app/_features/rounds/${file}.ts`, import.meta.url), "utf8");
 		const compiled = ts.transpileModule(source, {
@@ -111,6 +113,116 @@ async function guests(pool, roundId)
 }
 
 const databaseOptions = { skip: process.env.FAIRWAY_TEST_DB !== "1" };
+
+async function stats(pool, roundId)
+{
+	return (await pool.query(
+		`SELECT id, player_id AS "playerId", name, kind FROM round_player_stats
+		 WHERE round_id = $1 ORDER BY player_id, position`, [roundId],
+	)).rows;
+}
+
+test("stats save atomically for owner/new guest, permit duplicate labels, and persist typed values and clears", databaseOptions, async () =>
+{
+	for (const count of [9, 18])
+	{
+		await fixture(count, async ({ pool, roundId, ownerId, api }) =>
+		{
+			const result = await api.saveRoundSettings(roundId, {
+				initialPlayers: [],
+				players: [{ id: null, clientId: "new-1", name: "Guest" }],
+				initialStats: [],
+				stats: [
+					{ id: null, playerId: ownerId, name: " Same ", kind: "numeric" },
+					{ id: null, playerId: ownerId, name: "Same", kind: "boolean" },
+					{ id: null, playerId: "new-1", name: "Putts", kind: "numeric" },
+				],
+			}, () => {});
+			assert.equal(result.ok, true);
+			const definitions = await stats(pool, roundId);
+			assert.equal(definitions.length, 3);
+			const numeric = definitions.find((stat) => stat.playerId === ownerId && stat.kind === "numeric");
+			const boolean = definitions.find((stat) => stat.kind === "boolean");
+			assert.equal(numeric.name, "Same");
+			assert.equal((await pool.query("SELECT * FROM round_stat_values WHERE round_id = $1", [roundId])).rowCount, 0);
+
+			for (const value of [0, 99])
+			{
+				assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, 1, value, () => {})).ok, true);
+				assert.equal((await pool.query("SELECT numeric_value FROM round_stat_values WHERE stat_id = $1", [numeric.id])).rows[0].numeric_value, value);
+			}
+
+			for (const value of [true, false])
+			{
+				assert.equal((await api.saveStatValue(roundId, ownerId, boolean.id, 1, value, () => {})).ok, true);
+				assert.equal((await pool.query("SELECT boolean_value FROM round_stat_values WHERE stat_id = $1", [boolean.id])).rows[0].boolean_value, value);
+			}
+
+			for (const value of [-1, 100, 1.5, true, "2", undefined])
+			{
+				assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, 1, value, () => {})).ok, false);
+			}
+
+			assert.equal((await api.saveStatValue(roundId, ownerId, boolean.id, 1, 0, () => {})).ok, false);
+			assert.equal((await api.saveStatValue(roundId, ownerId + 1000, numeric.id, 1, 0, () => {})).ok, false);
+			assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, count + 1, 0, () => {})).ok, false);
+			assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, 1, null, () => {})).ok, true);
+			assert.equal((await pool.query("SELECT * FROM round_stat_values WHERE stat_id = $1", [numeric.id])).rowCount, 0);
+		});
+	}
+});
+
+test("stat settings reject stale/type/name edits, preserve values, and cascade removed guests", databaseOptions, async () =>
+{
+	await fixture(9, async ({ pool, roundId, ownerId, api, userId }) =>
+	{
+		assert.equal((await api.saveRoundSettings(roundId, {
+			initialPlayers: [],
+			players: [{ id: null, clientId: "new-1", name: "Guest" }],
+			initialStats: [],
+			stats: [
+				{ id: null, playerId: ownerId, name: "Putts", kind: "numeric" },
+				{ id: null, playerId: "new-1", name: "Hit", kind: "boolean" },
+			],
+		}, () => {})).ok, true);
+		const initialPlayers = await guests(pool, roundId);
+		const initialStats = await stats(pool, roundId);
+		const ownerStat = initialStats.find((stat) => stat.playerId === ownerId);
+		const guestStat = initialStats.find((stat) => stat.playerId !== ownerId);
+		assert.equal((await api.saveStatValue(roundId, ownerId, ownerStat.id, 1, 2, () => {})).ok, true);
+		assert.equal((await api.saveStatValue(roundId, guestStat.playerId, guestStat.id, 1, false, () => {})).ok, true);
+		assert.equal((await api.saveRoundSettings(roundId, {
+			initialPlayers: initialPlayers.map((player) => ({ ...player, clientId: undefined })),
+			players: initialPlayers.map((player) => ({ ...player, clientId: undefined })),
+			initialStats,
+			stats: initialStats,
+		}, () => {})).ok, true);
+
+		for (const changes of [{ name: "Renamed" }, { kind: "boolean" }, { playerId: guestStat.playerId }])
+		{
+			assert.equal((await api.saveRoundSettings(roundId, {
+				initialPlayers, players: initialPlayers, initialStats,
+				stats: initialStats.map((stat) => stat.id === ownerStat.id ? { ...stat, ...changes } : stat),
+			}, () => {})).ok, false);
+		}
+
+		assert.equal((await api.saveRoundSettings(roundId, {
+			initialPlayers, players: [], initialStats: [], stats: [],
+		}, () => {})).ok, false);
+		assert.equal((await operations(pool, null).saveStatValue(roundId, ownerId, ownerStat.id, 1, 3, () => {})).ok, false);
+		assert.equal((await operations(pool, `${userId}-other`).saveStatValue(roundId, ownerId, ownerStat.id, 1, 3, () => {})).ok, false);
+
+		assert.equal((await api.saveRoundSettings(roundId, {
+			initialPlayers, players: [], initialStats, stats: [ownerStat],
+		}, () => {})).ok, true);
+		const values = (await pool.query("SELECT * FROM round_stat_values WHERE round_id = $1", [roundId])).rows;
+		assert.equal(values.length, 1);
+		assert.equal(values[0].numeric_value, 2);
+		assert.equal((await api.saveStatValue(roundId, guestStat.playerId, guestStat.id, 1, true, () => {})).ok, false);
+		assert.equal((await api.closeRound(roundId, "finish", () => {})).ok, true);
+		assert.equal((await api.saveStatValue(roundId, ownerId, ownerStat.id, 2, 0, () => {})).ok, false);
+	});
+});
 
 test("one settings save applies additions and removals without affecting retained names or scores", databaseOptions, async () =>
 {

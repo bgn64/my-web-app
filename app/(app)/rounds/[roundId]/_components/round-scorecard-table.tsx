@@ -3,6 +3,9 @@
 import { summarize } from "../../../../_features/rounds/golf-summary";
 import type { RoundPlayer } from "../../../../_features/rounds/types";
 import { getPlayerInitials } from "../../../../_components/player-initials";
+import { Fragment } from "react";
+import { summarizeStat } from "../../../../_features/rounds/golf-stats";
+import { StatValue } from "./stat-value";
 
 type RoundScorecardTableProps = {
 	players: RoundPlayer[];
@@ -96,7 +99,8 @@ export function RoundScorecardTable({ players, activeHole, visibleNine }: RoundS
 									const summary = summarize(playerNine);
 
 									return (
-										<tr className="round-scorecard-strokes" key={player.id}>
+										<Fragment key={player.id}>
+										<tr className="round-scorecard-strokes">
 											<th scope="row" aria-label={player.name} title={player.name}>
 												{getPlayerInitials(player.name) || "Strokes"}
 											</th>
@@ -107,6 +111,32 @@ export function RoundScorecardTable({ players, activeHole, visibleNine }: RoundS
 											))}
 											<td>{summary.played ? summary.strokes : <BlankScore />}</td>
 										</tr>
+										{player.stats.map((stat) => (
+											<tr className="round-scorecard-stat" key={stat.id}>
+												<th scope="row" aria-label={`${player.name}: ${stat.name}`} title={stat.name}>
+													<span className="scorecard-stat-name">{stat.name}</span>
+												</th>
+												{playerNine.map((hole) =>
+												{
+													const value = stat.values.find((entry) =>
+														entry.hole_number === hole.hole_number)?.value ?? null;
+
+													return (
+														<td
+															key={hole.hole_number}
+															data-current={hole.hole_number === activeHole || undefined}
+															data-entered={value !== null || undefined}
+														>
+															<StatValue value={value} />
+														</td>
+													);
+												})}
+												<td>
+													<StatValue value={summarizeStat(stat, playerNine.map((hole) => hole.hole_number))} />
+												</td>
+											</tr>
+										))}
+										</Fragment>
 									);
 								})}
 							</tbody>
