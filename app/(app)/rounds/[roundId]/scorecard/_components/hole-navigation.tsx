@@ -4,7 +4,7 @@
  */
 
 import type { RefObject } from "react";
-import type { RoundHole } from "../../../../../_features/rounds/types";
+import type { RoundHole } from "../../../../../../shared/rounds/types";
 
 type HoleInfoProps = {
 	hole: RoundHole;

@@ -1,14 +1,14 @@
 /** Shows the current user's active-round progress or a course-selection entry point, using owner-focused totals. */
 
 import Link from "next/link";
-import { requireUser } from "../../_features/auth/session";
-import { getRounds } from "../../_features/rounds/data";
-import { summarize } from "../../_features/rounds/golf-summary";
+import { requireUser } from "../../_lib/session";
+import { getRounds } from "../../../server/rounds/queries";
+import { summarize } from "../../../shared/rounds/golf-summary";
 
 export default async function PlayPage()
 {
-	const user = await requireUser("/play");
-	const active = (await getRounds(user.id, true))[0];
+	await requireUser("/play");
+	const active = (await getRounds(true))[0];
 	const progress = active ? summarize(active.players[0].holes) : null;
 
 	return (

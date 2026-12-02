@@ -5,8 +5,8 @@
 
 import { useRef } from "react";
 import type { KeyboardEvent, RefObject, SyntheticEvent } from "react";
-import type { RoundHole, RoundStat } from "../../../../../_features/rounds/types";
-import type { summarize } from "../../../../../_features/rounds/golf-summary";
+import type { RoundHole, RoundStat } from "../../../../../../shared/rounds/types";
+import type { summarize } from "../../../../../../shared/rounds/golf-summary";
 import { HoleInfo } from "./hole-navigation";
 import { PlayerScoreRow } from "./player-score-row";
 import { ScoreSaveStatus } from "./score-save-status";
@@ -16,7 +16,7 @@ import { StatEntry } from "./stat-entry";
 type ScoreEditorProps = {
 	hole: RoundHole;
 	playerName: string;
-	stats: RoundStat[];
+	stats: readonly RoundStat[];
 	summary: ReturnType<typeof summarize>;
 	triggerRef: RefObject<HTMLButtonElement | null>;
 	saveError: string | null;

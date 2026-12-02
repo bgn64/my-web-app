@@ -4,9 +4,9 @@
  */
 
 import { notFound, redirect } from "next/navigation";
-import { parseId } from "../../../../_lib/parse-id";
-import { requireUser } from "../../../../_features/auth/session";
-import { getRound } from "../../../../_features/rounds/data";
+import { parseId } from "../../../../../shared/parse-id";
+import { requireUser } from "../../../../_lib/session";
+import { getRound } from "../../../../../server/rounds/queries";
 import { RoundSettings } from "./_components/round-settings";
 
 type SettingsPageProps = {
@@ -27,8 +27,8 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
 		notFound();
 	}
 
-	const user = await requireUser(`/rounds/${id}/settings`);
-	const round = await getRound(user.id, id);
+	await requireUser(`/rounds/${id}/settings`);
+	const round = await getRound(id);
 
 	if (!round)
 	{

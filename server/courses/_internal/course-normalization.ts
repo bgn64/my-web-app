@@ -1,13 +1,7 @@
-import type { CourseScorecard, PhysicalTee, ScorecardHole, TeeRating } from "./types";
+/** Parses provider-specific payloads into public scorecards using private mutable assembly state. */
 
-export class CourseDetailsError extends Error
-{
-	constructor(message: string)
-	{
-		super(message);
-		this.name = "CourseDetailsError";
-	}
-}
+import type { CourseScorecard, PhysicalTee, ScorecardHole, TeeRating } from "../../../shared/courses/types";
+import { CourseDetailsError } from "../errors.ts";
 
 function record(value: unknown): value is Record<string, unknown>
 {
@@ -45,6 +39,10 @@ type ParsedCourse = {
 };
 
 type HoleYardages = Map<number, Map<string, number>>;
+
+type TeeBuilder = Omit<PhysicalTee, "ratings"> & {
+	ratings: TeeRating[];
+};
 
 /** Parse provider identity and layout metadata before validating individual holes. */
 function parseCourse(value: unknown, externalId: string): ParsedCourse
@@ -192,7 +190,7 @@ function parseHoles(course: ParsedCourse): {
 	};
 }
 
-function createPhysicalTee(name: string, holes: ScorecardHole[], holeYardages: HoleYardages): PhysicalTee
+function createPhysicalTee(name: string, holes: ScorecardHole[], holeYardages: HoleYardages): TeeBuilder
 {
 	const key = canonicalName(name);
 	const yardages: Record<string, number> = {};
@@ -268,7 +266,7 @@ function parseTees(
 	}
 
 	const warnings: string[] = [];
-	const teesByName = new Map<string, PhysicalTee>();
+	const teesByName = new Map<string, TeeBuilder>();
 	const ratingKeys = new Set<string>();
 
 	for (const entry of rawTees)

@@ -1,3 +1,5 @@
+/** Parses positive PostgreSQL integer identifiers for server operations and route adapters. */
+
 export function parseId(value: string): number | null
 {
 	if (!/^[1-9]\d*$/.test(value))

@@ -1,9 +1,9 @@
 /** Loads an authenticated active round and renders its course heading and interactive scoring UI. */
 
 import { notFound, redirect } from "next/navigation";
-import { parseId } from "../../../../_lib/parse-id";
-import { requireUser } from "../../../../_features/auth/session";
-import { getRound } from "../../../../_features/rounds/data";
+import { parseId } from "../../../../../shared/parse-id";
+import { requireUser } from "../../../../_lib/session";
+import { getRound } from "../../../../../server/rounds/queries";
 import { RoundScoring } from "./_components/round-scoring";
 
 type ScorecardPageProps = {
@@ -25,8 +25,8 @@ export default async function ScorecardPage({ params, searchParams }: ScorecardP
 		notFound();
 	}
 
-	const user = await requireUser(`/rounds/${id}/scorecard`);
-	const round = await getRound(user.id, id);
+	await requireUser(`/rounds/${id}/scorecard`);
+	const round = await getRound(id);
 
 	if (!round)
 	{

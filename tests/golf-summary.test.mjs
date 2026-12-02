@@ -1,6 +1,8 @@
+/** Verifies resource behavior and its existing application contracts. */
+
 import test from "node:test";
 import assert from "node:assert/strict";
-import { relativeScore, summarize } from "../app/_features/rounds/golf-summary.ts";
+import { relativeScore, summarize } from "../shared/rounds/golf-summary.ts";
 
 test("partial totals include only scored holes", () =>
 {

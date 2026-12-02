@@ -4,8 +4,8 @@
  */
 
 import type { Pool } from "pg";
-import { CourseDetailsError } from "../courses/course-scorecard.ts";
-import type { CourseScorecard } from "../courses/types";
+import { CourseDetailsError } from "../../courses/errors.ts";
+import type { CourseScorecard } from "../../../shared/courses/types";
 import { parseRoundSnapshot } from "./round-snapshot.ts";
 
 /** Creates the round and its initial scores together under the user's row lock. */

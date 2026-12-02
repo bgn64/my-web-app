@@ -1,14 +1,14 @@
 /** Lists the current user's completed rounds with owner-focused summaries and links to multiplayer scorecards. */
 
 import Link from "next/link";
-import { requireUser } from "../../_features/auth/session";
-import { getRounds } from "../../_features/rounds/data";
-import { relativeScore, summarize } from "../../_features/rounds/golf-summary";
+import { requireUser } from "../../_lib/session";
+import { getRounds } from "../../../server/rounds/queries";
+import { relativeScore, summarize } from "../../../shared/rounds/golf-summary";
 
 export default async function RoundsPage()
 {
-	const user = await requireUser("/rounds");
-	const rounds = await getRounds(user.id, false);
+	await requireUser("/rounds");
+	const rounds = await getRounds(false);
 
 	return (
 		<div className="page">

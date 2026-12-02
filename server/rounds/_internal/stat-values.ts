@@ -1,11 +1,13 @@
+/** Validates and transactionally saves typed stat values for the current user's active round. */
+
 import "server-only";
 
 import type { PoolClient } from "pg";
-import { getDb } from "../../_lib/db";
-import { getSession } from "../auth/session";
-import { isStatValue } from "./golf-stats";
-import type { Result } from "./operations";
-import type { StatKind } from "./types";
+import { getDb } from "../../db";
+import { getSession } from "../../accounts/queries";
+import { isStatValue } from "../../../shared/rounds/golf-stats";
+import type { Result } from "../../../shared/rounds/result";
+import type { StatKind } from "../../../shared/rounds/types";
 
 export async function saveStatValue(
 	roundId: number,
@@ -13,7 +15,6 @@ export async function saveStatValue(
 	statId: number,
 	hole: number,
 	value: number | boolean | null,
-	invalidate: (roundId: number) => void,
 ): Promise<Result>
 {
 	const session = await getSession();
@@ -36,7 +37,6 @@ export async function saveStatValue(
 	}
 
 	let client: PoolClient | undefined;
-	let committed = false;
 
 	try
 	{
@@ -97,15 +97,13 @@ export async function saveStatValue(
 		}
 
 		await client.query("COMMIT");
-		committed = true;
-		invalidate(roundId);
 		return {
 			ok: true,
 		};
 	}
 	catch (error)
 	{
-		if (client && !committed)
+		if (client)
 		{
 			await client.query("ROLLBACK");
 		}
@@ -113,8 +111,7 @@ export async function saveStatValue(
 		console.error("Could not save stat:", error);
 		return {
 			ok: false,
-			error: committed ? "Stat saved, but the page could not refresh. Reload to check the round." :
-				"Stat not saved. Check your connection and try again.",
+			error: "Stat not saved. Check your connection and try again.",
 		};
 	}
 	finally

@@ -1,3 +1,5 @@
+/** Validates, summarizes, and immutably updates round stats in either runtime. */
+
 import type { RoundStat, StatKind } from "./types";
 
 export function isStatKind(value: unknown): value is StatKind
@@ -18,7 +20,7 @@ export function isStatValue(kind: StatKind, value: unknown): value is number | b
 }
 
 /** A subtotal is available only when every hole in this segment has an entered value. */
-export function summarizeStat(stat: RoundStat, holeNumbers: number[]): number | null
+export function summarizeStat(stat: RoundStat, holeNumbers: readonly number[]): number | null
 {
 	const values = holeNumbers.map((number) => stat.values.find((entry) => entry.hole_number === number)?.value);
 

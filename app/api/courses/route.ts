@@ -1,5 +1,7 @@
-import { getSession } from "../../_features/auth/session";
-import { getCourses } from "../../_features/courses/data";
+/** Adapts authenticated resource operations to the existing HTTP interface. */
+
+import { getSession } from "../../../server/accounts/queries";
+import { getCourses } from "../../../server/courses/queries";
 
 export async function GET(request: Request)
 {

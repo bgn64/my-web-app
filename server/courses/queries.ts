@@ -1,11 +1,15 @@
+/** Searches catalog metadata for the authenticated request without loading scorecards. */
+
 import "server-only";
 
-import { getDb } from "../../_lib/db";
-import { loadCourseScorecard } from "./course-hydration";
-import type { Course, CourseCatalogPage } from "./types";
+import { getDb } from "../db";
+import { requireSession } from "../accounts/queries";
+import type { Course, CourseCatalogPage } from "../../shared/courses/types";
 
 export async function getCourses(query = "", page = 1): Promise<CourseCatalogPage>
 {
+	await requireSession();
+
 	if (query.length > 200 || !Number.isSafeInteger(page) || page < 1 || page > 100000)
 	{
 		throw new Error("Invalid course search.");
@@ -33,7 +37,3 @@ export async function getCourses(query = "", page = 1): Promise<CourseCatalogPag
 	};
 }
 
-export async function requireCourseScorecard(courseId: number)
-{
-	return loadCourseScorecard(getDb(), courseId);
-}

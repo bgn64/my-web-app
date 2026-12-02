@@ -7,8 +7,8 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { saveRoundSettings } from "../../../../../_features/rounds/actions";
-import type { GuestPlayerSettings, RoundPlayer, StatKind, StatSettings } from "../../../../../_features/rounds/types";
+import { saveRoundSettings } from "../../../../actions";
+import type { GuestPlayerSettings, RoundPlayer, StatKind, StatSettings } from "../../../../../../shared/rounds/types";
 import { PlayerIdentity } from "../../_components/player-identity";
 import { PlayerDialog } from "./player-dialog";
 import { StatDialog } from "./stat-dialog";
@@ -39,11 +39,19 @@ type PlayerEditor = {
 };
 type RoundSettingsProps = {
 	roundId: number;
-	players: SettingsPlayer[];
+	players: readonly SettingsPlayer[];
 	returnHole: number;
 };
 
-function guestSettings(players: DraftPlayer[]): GuestPlayerSettings[]
+function createDraft(players: readonly SettingsPlayer[]): DraftPlayer[]
+{
+	return players.map((player) => ({
+		...player,
+		stats: player.stats.map((stat) => ({ ...stat })),
+	}));
+}
+
+function guestSettings(players: readonly DraftPlayer[]): GuestPlayerSettings[]
 {
 	return players.filter((player) => !player.isOwner).map((player) => ({
 		id: typeof player.id === "number" ? player.id : null,
@@ -52,7 +60,7 @@ function guestSettings(players: DraftPlayer[]): GuestPlayerSettings[]
 	}));
 }
 
-function statSettings(players: DraftPlayer[]): StatSettings[]
+function statSettings(players: readonly DraftPlayer[]): StatSettings[]
 {
 	return players.flatMap((player) => player.stats.map((stat) => ({
 		id: typeof stat.id === "number" ? stat.id : null,
@@ -163,7 +171,7 @@ function useUnsavedSettingsWarning(hasChanges: boolean, pending: boolean, onDisc
 
 export function RoundSettings({ roundId, players, returnHole }: RoundSettingsProps)
 {
-	const [draft, setDraft] = useState<DraftPlayer[]>(players);
+	const [draft, setDraft] = useState(() => createDraft(players));
 	const [editor, setEditor] = useState<PlayerEditor | null>(null);
 	const [statEditor, setStatEditor] = useState<StatEditor | null>(null);
 	const [pending, setPending] = useState(false);
@@ -185,7 +193,7 @@ export function RoundSettings({ roundId, players, returnHole }: RoundSettingsPro
 
 	function handleDiscard()
 	{
-		setDraft(players);
+		setDraft(createDraft(players));
 		setEditor(null);
 		setStatEditor(null);
 		setError("");

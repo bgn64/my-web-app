@@ -11,21 +11,23 @@ import { randomUUID } from "node:crypto";
 import ts from "typescript";
 import pg from "pg";
 import { roundSnapshot } from "./fixtures/course.mjs";
-import * as golfStats from "../app/_features/rounds/golf-stats.ts";
+import * as golfStats from "../shared/rounds/golf-stats.ts";
 
 function operations(pool, userId)
 {
 	const modules = {
 		"server-only": {},
-		"../../_lib/db": { getDb: () => pool },
-		"../auth/session": { getSession: async () => userId ? { user: { id: userId } } : null },
-		"./golf-stats": golfStats,
+		"../db": { getDb: () => pool },
+		"../../db": { getDb: () => pool },
+		"../accounts/queries": { getSession: async () => userId ? { user: { id: userId } } : null },
+		"../../accounts/queries": { getSession: async () => userId ? { user: { id: userId } } : null },
+		"../../../shared/rounds/golf-stats": golfStats,
 	};
-	const exports = {};
 
-	for (const file of ["player-operations", "operations", "stat-operations"])
+	for (const file of ["_internal/round-settings", "_internal/stat-values", "commands"])
 	{
-		const source = readFileSync(new URL(`../app/_features/rounds/${file}.ts`, import.meta.url), "utf8");
+		const exports = {};
+		const source = readFileSync(new URL(`../server/rounds/${file}.ts`, import.meta.url), "utf8");
 		const compiled = ts.transpileModule(source, {
 			compilerOptions: { module: ts.ModuleKind.CommonJS },
 		}).outputText;
@@ -34,9 +36,10 @@ function operations(pool, userId)
 			require: (name) => modules[name] ?? {},
 			console: { error() {}, warn() {} },
 		});
+		modules[`./${file}`] = exports;
 	}
 
-	return exports;
+	return modules["./commands"];
 }
 
 test("settings reject invalid guest drafts and expired sessions before connecting", async () =>
@@ -55,7 +58,7 @@ test("settings reject invalid guest drafts and expired sessions before connectin
 		Array.from({ length: 4 }, () => ({ id: null, name: "Over capacity" })),
 	])
 	{
-		assert.equal((await api.saveRoundSettings(1, { initialPlayers: [], players }, () => {})).ok, false);
+		assert.equal((await api.saveRoundSettings(1, { initialPlayers: [], players })).ok, false);
 	}
 
 	for (const input of [
@@ -65,12 +68,12 @@ test("settings reject invalid guest drafts and expired sessions before connectin
 		{ initialPlayers: [{ id: 2, name: "A" }, { id: 2, name: "B" }], players: [] },
 	])
 	{
-		assert.equal((await api.saveRoundSettings(1, input, () => {})).ok, false);
+		assert.equal((await api.saveRoundSettings(1, input)).ok, false);
 	}
 
 	const valid = { initialPlayers: [], players: [{ id: null, name: "Alex" }] };
-	assert.equal((await api.saveRoundSettings(0, valid, () => {})).ok, false);
-	assert.equal((await operations(pool, null).saveRoundSettings(1, valid, () => {})).ok, false);
+	assert.equal((await api.saveRoundSettings(0, valid)).ok, false);
+	assert.equal((await operations(pool, null).saveRoundSettings(1, valid)).ok, false);
 });
 
 async function fixture(count, run)
@@ -137,7 +140,7 @@ test("stats save atomically for owner/new guest, permit duplicate labels, and pe
 					{ id: null, playerId: ownerId, name: "Same", kind: "boolean" },
 					{ id: null, playerId: "new-1", name: "Putts", kind: "numeric" },
 				],
-			}, () => {});
+			});
 			assert.equal(result.ok, true);
 			const definitions = await stats(pool, roundId);
 			assert.equal(definitions.length, 3);
@@ -148,25 +151,25 @@ test("stats save atomically for owner/new guest, permit duplicate labels, and pe
 
 			for (const value of [0, 99])
 			{
-				assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, 1, value, () => {})).ok, true);
+				assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, 1, value)).ok, true);
 				assert.equal((await pool.query("SELECT numeric_value FROM round_stat_values WHERE stat_id = $1", [numeric.id])).rows[0].numeric_value, value);
 			}
 
 			for (const value of [true, false])
 			{
-				assert.equal((await api.saveStatValue(roundId, ownerId, boolean.id, 1, value, () => {})).ok, true);
+				assert.equal((await api.saveStatValue(roundId, ownerId, boolean.id, 1, value)).ok, true);
 				assert.equal((await pool.query("SELECT boolean_value FROM round_stat_values WHERE stat_id = $1", [boolean.id])).rows[0].boolean_value, value);
 			}
 
 			for (const value of [-1, 100, 1.5, true, "2", undefined])
 			{
-				assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, 1, value, () => {})).ok, false);
+				assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, 1, value)).ok, false);
 			}
 
-			assert.equal((await api.saveStatValue(roundId, ownerId, boolean.id, 1, 0, () => {})).ok, false);
-			assert.equal((await api.saveStatValue(roundId, ownerId + 1000, numeric.id, 1, 0, () => {})).ok, false);
-			assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, count + 1, 0, () => {})).ok, false);
-			assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, 1, null, () => {})).ok, true);
+			assert.equal((await api.saveStatValue(roundId, ownerId, boolean.id, 1, 0)).ok, false);
+			assert.equal((await api.saveStatValue(roundId, ownerId + 1000, numeric.id, 1, 0)).ok, false);
+			assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, count + 1, 0)).ok, false);
+			assert.equal((await api.saveStatValue(roundId, ownerId, numeric.id, 1, null)).ok, true);
 			assert.equal((await pool.query("SELECT * FROM round_stat_values WHERE stat_id = $1", [numeric.id])).rowCount, 0);
 		});
 	}
@@ -184,43 +187,43 @@ test("stat settings reject stale/type/name edits, preserve values, and cascade r
 				{ id: null, playerId: ownerId, name: "Putts", kind: "numeric" },
 				{ id: null, playerId: "new-1", name: "Hit", kind: "boolean" },
 			],
-		}, () => {})).ok, true);
+		})).ok, true);
 		const initialPlayers = await guests(pool, roundId);
 		const initialStats = await stats(pool, roundId);
 		const ownerStat = initialStats.find((stat) => stat.playerId === ownerId);
 		const guestStat = initialStats.find((stat) => stat.playerId !== ownerId);
-		assert.equal((await api.saveStatValue(roundId, ownerId, ownerStat.id, 1, 2, () => {})).ok, true);
-		assert.equal((await api.saveStatValue(roundId, guestStat.playerId, guestStat.id, 1, false, () => {})).ok, true);
+		assert.equal((await api.saveStatValue(roundId, ownerId, ownerStat.id, 1, 2)).ok, true);
+		assert.equal((await api.saveStatValue(roundId, guestStat.playerId, guestStat.id, 1, false)).ok, true);
 		assert.equal((await api.saveRoundSettings(roundId, {
 			initialPlayers: initialPlayers.map((player) => ({ ...player, clientId: undefined })),
 			players: initialPlayers.map((player) => ({ ...player, clientId: undefined })),
 			initialStats,
 			stats: initialStats,
-		}, () => {})).ok, true);
+		})).ok, true);
 
 		for (const changes of [{ name: "Renamed" }, { kind: "boolean" }, { playerId: guestStat.playerId }])
 		{
 			assert.equal((await api.saveRoundSettings(roundId, {
 				initialPlayers, players: initialPlayers, initialStats,
 				stats: initialStats.map((stat) => stat.id === ownerStat.id ? { ...stat, ...changes } : stat),
-			}, () => {})).ok, false);
+			})).ok, false);
 		}
 
 		assert.equal((await api.saveRoundSettings(roundId, {
 			initialPlayers, players: [], initialStats: [], stats: [],
-		}, () => {})).ok, false);
-		assert.equal((await operations(pool, null).saveStatValue(roundId, ownerId, ownerStat.id, 1, 3, () => {})).ok, false);
-		assert.equal((await operations(pool, `${userId}-other`).saveStatValue(roundId, ownerId, ownerStat.id, 1, 3, () => {})).ok, false);
+		})).ok, false);
+		assert.equal((await operations(pool, null).saveStatValue(roundId, ownerId, ownerStat.id, 1, 3)).ok, false);
+		assert.equal((await operations(pool, `${userId}-other`).saveStatValue(roundId, ownerId, ownerStat.id, 1, 3)).ok, false);
 
 		assert.equal((await api.saveRoundSettings(roundId, {
 			initialPlayers, players: [], initialStats, stats: [ownerStat],
-		}, () => {})).ok, true);
+		})).ok, true);
 		const values = (await pool.query("SELECT * FROM round_stat_values WHERE round_id = $1", [roundId])).rows;
 		assert.equal(values.length, 1);
 		assert.equal(values[0].numeric_value, 2);
-		assert.equal((await api.saveStatValue(roundId, guestStat.playerId, guestStat.id, 1, true, () => {})).ok, false);
-		assert.equal((await api.closeRound(roundId, "finish", () => {})).ok, true);
-		assert.equal((await api.saveStatValue(roundId, ownerId, ownerStat.id, 2, 0, () => {})).ok, false);
+		assert.equal((await api.saveStatValue(roundId, guestStat.playerId, guestStat.id, 1, true)).ok, false);
+		assert.equal((await api.closeRound(roundId, "finish")).ok, true);
+		assert.equal((await api.saveStatValue(roundId, ownerId, ownerStat.id, 2, 0)).ok, false);
 	});
 });
 
@@ -233,7 +236,7 @@ test("one settings save applies additions and removals without affecting retaine
 			assert.equal((await api.saveRoundSettings(roundId, {
 				initialPlayers: [],
 				players: [{ id: null, name: " Alex " }, { id: null, name: "Bob" }],
-			}, () => {})).ok, true);
+			})).ok, true);
 			const initialPlayers = await guests(pool, roundId);
 			assert.equal(initialPlayers[0].name, "Alex");
 			const [alex, bob] = initialPlayers;
@@ -242,9 +245,8 @@ test("one settings save applies additions and removals without affecting retaine
 			);
 			assert.equal(blankScores.rowCount, count);
 			assert.ok(blankScores.rows.every((score) => score.strokes === null));
-			assert.equal((await api.saveScore(roundId, alex.id, 1, 7, () => {})).ok, true);
+			assert.equal((await api.saveScore(roundId, alex.id, 1, 7)).ok, true);
 			const maximumName = "a".repeat(80);
-			let invalidations = 0;
 			assert.equal((await api.saveRoundSettings(roundId, {
 				initialPlayers,
 				players: [
@@ -252,12 +254,7 @@ test("one settings save applies additions and removals without affecting retaine
 					{ id: null, name: maximumName },
 					{ id: null, name: "Alex" },
 				],
-			}, (id) =>
-			{
-				assert.equal(id, roundId);
-				invalidations++;
 			})).ok, true);
-			assert.equal(invalidations, 1);
 			const saved = await guests(pool, roundId);
 			assert.equal(saved.length, 3);
 			assert.equal(saved[0].name, "Alex");
@@ -277,17 +274,17 @@ test("one settings save applies additions and removals without affecting retaine
 			{
 				assert.equal((await api.saveRoundSettings(roundId, {
 					initialPlayers: saved, players: [{ id, name: "Invalid guest" }],
-				}, () => {})).ok, false);
+				})).ok, false);
 			}
 
 			assert.equal((await operations(pool, `${userId}-other`).saveRoundSettings(roundId, {
 				initialPlayers: saved, players: [],
-			}, () => {})).ok, false);
-			assert.equal((await api.saveScore(roundId, bob.id, 1, 3, () => {})).ok, false);
+			})).ok, false);
+			assert.equal((await api.saveScore(roundId, bob.id, 1, 3)).ok, false);
 			await pool.query("UPDATE golf_rounds SET finished_at = CURRENT_TIMESTAMP WHERE id = $1", [roundId]);
 			assert.equal((await api.saveRoundSettings(roundId, {
 				initialPlayers: saved, players: [],
-			}, () => {})).ok, false);
+			})).ok, false);
 		});
 	}
 });
@@ -300,7 +297,7 @@ test("competing settings drafts cannot overwrite a newer saved roster or exceed 
 			api.saveRoundSettings(roundId, {
 				initialPlayers: [],
 				players: Array.from({ length: 3 }, () => ({ id: null, name })),
-			}, () => {})));
+			})));
 		assert.equal(results.filter((result) => result.ok).length, 1);
 		assert.match(results.find((result) => !result.ok).error, /changed elsewhere/);
 		assert.equal((await guests(pool, roundId)).length, 3);
@@ -315,9 +312,9 @@ test("failure during a mixed settings save rolls back deletions, additions, and 
 		assert.equal((await api.saveRoundSettings(roundId, {
 			initialPlayers: [],
 			players: [{ id: null, name: "Keep" }, { id: null, name: "Remove" }],
-		}, () => {})).ok, true);
+		})).ok, true);
 		const initialPlayers = await guests(pool, roundId);
-		await api.saveScore(roundId, initialPlayers[1].id, 1, 6, () => {});
+		await api.saveScore(roundId, initialPlayers[1].id, 1, 6);
 		const beforeScores = (await pool.query(
 			"SELECT * FROM round_scores WHERE round_id = $1 ORDER BY player_id, hole_number", [roundId],
 		)).rows;
@@ -342,7 +339,7 @@ test("failure during a mixed settings save rolls back deletions, additions, and 
 		assert.equal((await operations(failingPool, userId).saveRoundSettings(roundId, {
 			initialPlayers,
 			players: [initialPlayers[0], { id: null, name: "New" }],
-		}, () => assert.fail("Must not invalidate"))).ok, false);
+		})).ok, false);
 		assert.deepEqual(await guests(pool, roundId), initialPlayers);
 		assert.deepEqual((await pool.query(
 			"SELECT * FROM round_scores WHERE round_id = $1 ORDER BY player_id, hole_number", [roundId],
@@ -357,17 +354,17 @@ test("renaming a saved guest is rejected without applying other changes; replaci
 		assert.equal((await api.saveRoundSettings(roundId, {
 			initialPlayers: [],
 			players: [{ id: null, name: "Alex" }, { id: null, name: "Bob" }],
-		}, () => {})).ok, true);
+		})).ok, true);
 		const initialPlayers = await guests(pool, roundId);
 		const [alex, bob] = initialPlayers;
-		assert.equal((await api.saveScore(roundId, alex.id, 1, 7, () => {})).ok, true);
+		assert.equal((await api.saveScore(roundId, alex.id, 1, 7)).ok, true);
 		const beforeScores = (await pool.query(
 			"SELECT * FROM round_scores WHERE round_id = $1 ORDER BY player_id, hole_number", [roundId],
 		)).rows;
 		const result = await api.saveRoundSettings(roundId, {
 			initialPlayers,
 			players: [{ id: alex.id, name: "Renamed" }, { id: null, name: "New" }],
-		}, () => assert.fail("Rejected rename must not invalidate"));
+		});
 		assert.equal(result.ok, false);
 		assert.match(result.error, /names cannot be edited/);
 		assert.deepEqual(await guests(pool, roundId), initialPlayers);
@@ -378,7 +375,7 @@ test("renaming a saved guest is rejected without applying other changes; replaci
 		assert.equal((await api.saveRoundSettings(roundId, {
 			initialPlayers,
 			players: [bob, { id: null, name: "Renamed" }],
-		}, () => {})).ok, true);
+		})).ok, true);
 		const replacement = (await guests(pool, roundId)).find((player) => player.name === "Renamed");
 		assert.notEqual(replacement.id, alex.id);
 		assert.equal((await pool.query("SELECT 1 FROM round_scores WHERE player_id = $1", [alex.id])).rowCount, 0);

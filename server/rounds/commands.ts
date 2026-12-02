@@ -1,24 +1,21 @@
 /**
  * Authorizes and validates round creation, score writes, and finish/discard operations.
- * Keeps transactional writes and cache invalidation in order.
+ * Owns transactional writes without coupling persistence to UI cache invalidation.
  */
 
 import "server-only";
 
-import { getDb } from "../../_lib/db";
-import { parseId } from "../../_lib/parse-id";
-import { getSession } from "../auth/session";
-import { requireCourseScorecard } from "../courses/data";
-import { CourseDetailsError } from "../courses/course-scorecard";
-import { createScorecardRound } from "./golf-round-start";
+import type { PoolClient } from "pg";
+import { getDb } from "../db";
+import { parseId } from "../../shared/parse-id";
+import { getSession } from "../accounts/queries";
+import { requireCourseScorecard } from "../courses/commands";
+import { CourseDetailsError } from "../courses/errors";
+import { createScorecardRound } from "./_internal/start-round";
+import type { Result, StartRoundResult } from "../../shared/rounds/result";
 
-export type Result = {
-	ok: true;
-	roundId?: number;
-} | {
-	ok: false;
-	error: string;
-};
+export { saveRoundSettings } from "./_internal/round-settings";
+export { saveStatValue } from "./_internal/stat-values";
 
 async function userId()
 {
@@ -26,7 +23,7 @@ async function userId()
 	return session?.user.id ?? null;
 }
 
-export async function startRound(courseId: string, invalidate: (roundId: number) => void): Promise<Result>
+export async function startRound(courseId: string): Promise<StartRoundResult>
 {
 	const user = await userId();
 	const course = parseId(courseId);
@@ -61,7 +58,6 @@ export async function startRound(courseId: string, invalidate: (roundId: number)
 
 		const scorecard = await requireCourseScorecard(course);
 		const roundId = await createScorecardRound(getDb(), user, scorecard);
-		invalidate(roundId);
 		return {
 			ok: true,
 			roundId,
@@ -94,7 +90,6 @@ export async function saveScore(
 	playerId: number,
 	hole: number,
 	strokes: number | null,
-	invalidate: (roundId: number) => void,
 ): Promise<Result>
 {
 	const user = await userId();
@@ -124,10 +119,11 @@ export async function saveScore(
 		};
 	}
 
-	const client = await getDb().connect();
+	let client: PoolClient | undefined;
 
 	try
 	{
+		client = await getDb().connect();
 		await client.query("BEGIN");
 		const round = await client.query(
 			"SELECT id FROM golf_rounds WHERE id = $1 AND user_id = $2 AND finished_at IS NULL FOR UPDATE",
@@ -160,14 +156,17 @@ export async function saveScore(
 		}
 
 		await client.query("COMMIT");
-		invalidate(roundId);
 		return {
 			ok: true,
 		};
 	}
 	catch (error)
 	{
-		await client.query("ROLLBACK");
+		if (client)
+		{
+			await client.query("ROLLBACK");
+		}
+
 		console.error("Could not save score:", error);
 		return {
 			ok: false,
@@ -176,14 +175,13 @@ export async function saveScore(
 	}
 	finally
 	{
-		client.release();
+		client?.release();
 	}
 }
 
 export async function closeRound(
 	roundId: number,
 	operation: "finish" | "discard",
-	invalidate: (roundId: number) => void,
 ): Promise<Result>
 {
 	const user = await userId();
@@ -224,7 +222,6 @@ export async function closeRound(
 			};
 		}
 
-		invalidate(roundId);
 		return {
 			ok: true,
 		};

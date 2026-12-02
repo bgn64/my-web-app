@@ -2,7 +2,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseRoundSnapshot, presentRound } from "../app/_features/rounds/round-snapshot.ts";
+import { parseRoundSnapshot } from "../server/rounds/_internal/round-snapshot.ts";
+import { presentRound } from "../server/rounds/_internal/round-mapper.ts";
 import { roundSnapshot } from "./fixtures/course.mjs";
 
 test("snapshot presentation reads only historical golf data and separate scores", () =>

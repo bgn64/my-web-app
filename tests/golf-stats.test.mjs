@@ -1,7 +1,9 @@
+/** Verifies resource behavior and its existing application contracts. */
+
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isStatName, isStatValue, summarizeStat, updateStatValue } from "../app/_features/rounds/golf-stats.ts";
-import { presentRound } from "../app/_features/rounds/round-snapshot.ts";
+import { isStatName, isStatValue, summarizeStat, updateStatValue } from "../shared/rounds/golf-stats.ts";
+import { presentRound } from "../server/rounds/_internal/round-mapper.ts";
 import { roundSnapshot } from "./fixtures/course.mjs";
 
 function stat(kind, value)

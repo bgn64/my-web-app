@@ -1,6 +1,8 @@
+/** Coordinates authenticated resource reads and the route's presentation. */
+
 import { Suspense } from "react";
 import { AppShell } from "./_components/app-shell";
-import { getSession } from "../_features/auth/session";
+import { getSession } from "../../server/accounts/queries";
 
 type AppLayoutProps = {
 	children: React.ReactNode;

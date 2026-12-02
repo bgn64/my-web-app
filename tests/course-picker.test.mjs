@@ -1,3 +1,5 @@
+/** Verifies course selection and search UI through the route group's round action adapter. */
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -72,7 +74,7 @@ function renderPicker(overrides = {}, startResult = {
 				push: (url) => routes.push(url),
 			}),
 		},
-		"../../../../_features/rounds/actions": {
+		"../../../actions": {
 			startRound: async (id) =>
 			{
 				starts.push(id);

@@ -1,3 +1,5 @@
+/** Verifies stat rendering and scoring configuration updates using client-safe round models. */
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -5,8 +7,8 @@ import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import * as golfStats from "../app/_features/rounds/golf-stats.ts";
-import * as golfSummary from "../app/_features/rounds/golf-summary.ts";
+import * as golfStats from "../shared/rounds/golf-stats.ts";
+import * as golfSummary from "../shared/rounds/golf-summary.ts";
 import { roundSnapshot } from "./fixtures/course.mjs";
 
 const require = createRequire(import.meta.url);
@@ -34,8 +36,8 @@ const values = load("_components/stat-value.tsx", {});
 const table = load("_components/round-scorecard-table.tsx", {
 	"react": require("react"),
 	"./stat-value": values,
-	"../../../../_features/rounds/golf-stats": golfStats,
-	"../../../../_features/rounds/golf-summary": golfSummary,
+	"../../../../../shared/rounds/golf-stats": golfStats,
+	"../../../../../shared/rounds/golf-summary": golfSummary,
 	"../../../../_components/player-initials": {
 		getPlayerInitials: (name) => name.slice(0, 1),
 	},
@@ -81,15 +83,15 @@ test("scoring resets for stat-only configuration changes, but not ordinary score
 			notFound: () => assert.fail("Round should be available"),
 			redirect: () => assert.fail("Round should be active"),
 		},
-		"../../../../_lib/parse-id": {
+		"../../../../../shared/parse-id": {
 			parseId: Number,
 		},
-		"../../../../_features/auth/session": {
+		"../../../../_lib/session": {
 			requireUser: async () => ({
 				id: "owner",
 			}),
 		},
-		"../../../../_features/rounds/data": {
+		"../../../../../server/rounds/queries": {
 			getRound: async () => round,
 		},
 		"./_components/round-scoring": {

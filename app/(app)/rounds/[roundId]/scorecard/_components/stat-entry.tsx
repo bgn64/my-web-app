@@ -1,4 +1,6 @@
-import type { RoundStat } from "../../../../../_features/rounds/types";
+/** Coordinates route UI using shared resource models and application adapters. */
+
+import type { RoundStat } from "../../../../../../shared/rounds/types";
 import type { MouseEvent } from "react";
 import { StatValue } from "../../_components/stat-value";
 

@@ -1,14 +1,14 @@
 /** Renders shared course details and each golfer's scores by nine for live and completed round views. */
 
-import { summarize } from "../../../../_features/rounds/golf-summary";
-import type { RoundPlayer } from "../../../../_features/rounds/types";
+import { summarize } from "../../../../../shared/rounds/golf-summary";
+import type { RoundPlayer } from "../../../../../shared/rounds/types";
 import { getPlayerInitials } from "../../../../_components/player-initials";
 import { Fragment } from "react";
-import { summarizeStat } from "../../../../_features/rounds/golf-stats";
+import { summarizeStat } from "../../../../../shared/rounds/golf-stats";
 import { StatValue } from "./stat-value";
 
 type RoundScorecardTableProps = {
-	players: RoundPlayer[];
+	players: readonly RoundPlayer[];
 	activeHole?: number;
 	visibleNine?: 0 | 1;
 };

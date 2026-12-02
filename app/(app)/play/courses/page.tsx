@@ -1,6 +1,8 @@
+/** Coordinates authenticated resource reads and the route's presentation. */
+
 import { CoursePicker } from "./_components/course-picker";
-import { requireUser } from "../../../_features/auth/session";
-import { getCourses } from "../../../_features/courses/data";
+import { requireUser } from "../../../_lib/session";
+import { getCourses } from "../../../../server/courses/queries";
 
 type CoursesPageProps = {
 	searchParams: Promise<{

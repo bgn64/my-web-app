@@ -1,7 +1,9 @@
+/** Seeds illustrative course data using the shared scorecard persistence helpers. */
+
 import { pathToFileURL } from "node:url";
 import pg from "pg";
-import { writeCourseScorecard } from "../app/_features/courses/course-hydration.ts";
-import { normalizeCourseScorecard } from "../app/_features/courses/course-scorecard.ts";
+import { writeCourseScorecard } from "../server/courses/_internal/scorecard-store.ts";
+import { normalizeCourseScorecard } from "../server/courses/_internal/course-normalization.ts";
 
 const frontNine = [4, 4, 3, 5, 4, 3, 4, 5, 4];
 const backNine = [4, 5, 3, 4, 4, 5, 3, 4, 4];

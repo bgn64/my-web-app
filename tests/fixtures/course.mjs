@@ -1,5 +1,7 @@
-import { normalizeCourseScorecard } from "../../app/_features/courses/course-scorecard.ts";
-import { parseRoundSnapshot } from "../../app/_features/rounds/round-snapshot.ts";
+/** Verifies resource behavior and its existing application contracts. */
+
+import { normalizeCourseScorecard } from "../../server/courses/_internal/course-normalization.ts";
+import { parseRoundSnapshot } from "../../server/rounds/_internal/round-snapshot.ts";
 
 export const externalId = "df3ffa39-15be-4842-940a-7d470553a640";
 

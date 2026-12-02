@@ -7,10 +7,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { loadCourseScorecard } from "../app/_features/courses/course-hydration.ts";
-import { createScorecardRound } from "../app/_features/rounds/golf-round-start.ts";
+import { loadCourseScorecard } from "../server/courses/_internal/course-hydration.ts";
+import { createScorecardRound } from "../server/rounds/_internal/start-round.ts";
 import { coursePayload } from "./fixtures/course.mjs";
-import { presentRound } from "../app/_features/rounds/round-snapshot.ts";
+import { presentRound } from "../server/rounds/_internal/round-mapper.ts";
 import { seedSampleCourses } from "../scripts/seed-sample-courses.mjs";
 
 const options = {

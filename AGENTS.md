@@ -150,28 +150,51 @@ Before the final response, run one reporting pass. If candidates remain, from th
 
 ## Application structure and ownership
 
-- Organize files by responsibility and feature ownership, not merely file type.
+- Organize database APIs by resource under top-level `server`, not by screens or
+  loosely defined features. Accounts own authentication/sessions; courses own catalog
+  and reusable scorecards; rounds own rounds, players, scores, and stats.
+- Put public resource reads in `queries.ts` and writes in `commands.ts`.
+  Keep cohesive implementation helpers in that resource's `_internal` directory.
+  Public APIs derive ownership from the current session and enforce access rules.
+- Keep runtime SQL and PostgreSQL connectivity under `server`; `server/db.ts` owns pools.
+  Migrations, catalog scripts, and test fixtures are explicit non-runtime exceptions.
+- Put public resource contracts and genuinely reusable domain rules/calculations under
+  matching `shared/<resource>` folders. Public read models use readonly properties and
+  nested collections; keep UI drafts and command inputs writable where needed.
+- Keep query-result types, stored-data validation/mapping, and provider normalization
+  in the owning server resource's `_internal` modules, not in shared. Public queries
+  return shared application models; do not make callers parse storage representations.
+- Shared modules must not import server infrastructure. Readonly is a TypeScript
+  contract, not runtime freezing or a reason to change date/serialization formats.
+- Account queries expose the app-owned identity contract (ID, name, email), not raw
+  Better Auth session records. Keep Better Auth's HTTP adapter behavior unchanged.
+- Organize other files by responsibility and ownership, not merely file type.
   A file's location should communicate its purpose and intended consumers.
 - Keep the application root focused on root routing, layout, global styles,
   metadata, and explicitly organized private directories.
 - Keep route-specific UI and helpers beside their route, using private folders
   such as `_components` when appropriate.
-- Put domain logic shared across routes or entry points under
-  `app/_features/<feature>`. Reuse across unrelated features is not required
-  to justify feature ownership.
+- Do not reintroduce `app/_features`. Pages, HTTP handlers, and Server Actions consume
+  resource APIs; they do not import the pool or resource `_internal` modules.
 - Put genuinely cross-feature presentation under `app/_components`.
-- Put shared infrastructure, such as database connectivity, under `app/_lib`.
+- Keep browser auth and page sign-in redirect adapters under `app/_lib`.
   Do not use shared folders as miscellaneous dumping grounds.
 - Keep pages, layouts, API handlers, and Server Actions focused on their
-  framework responsibilities and delegating domain operations.
+  framework responsibilities and delegating resource operations. Server Actions own
+  cache invalidation after successful commands; database commands do not accept UI callbacks.
 - Keep HTTP request/response concerns in route handlers and UI concerns in
-  components. Do not have feature code import route entry points.
-- Give shared domain concepts a clear owning feature. Other features may use
-  that feature's focused interfaces; avoid circular dependencies and creating
+  components. Server and shared code must not import application entry points.
+- Give shared domain concepts a clear owning resource. Other resources may use
+  that resource's public interfaces, not its `_internal` modules; avoid circular dependencies and creating
   a generic shared module solely to hide unclear ownership.
 - Preserve server/client boundaries. Mark server-only infrastructure and data
   access appropriately; keep shared types and pure functions safe to import
   without pulling server dependencies into client code.
+- Keep pure internal mappers, parsers, public resource error classes, and intentionally
+  CLI-reused persistence helpers free of request-context dependencies and the `server-only`
+  runtime marker. Public application resource APIs and database infrastructure remain
+  server-only. The sample seed may reuse course normalization and the transaction-scoped
+  scorecard writer; tests may inject pools into internal helpers.
 - Split mixed-responsibility modules when their contents belong in different
   locations. Do not move an ambiguous catch-all file wholesale merely to
   satisfy a directory scheme.

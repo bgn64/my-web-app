@@ -1,6 +1,9 @@
+/** Verifies resource behavior and its existing application contracts. */
+
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CourseDetailsError, normalizeCourseScorecard } from "../app/_features/courses/course-scorecard.ts";
+import { CourseDetailsError } from "../server/courses/errors.ts";
+import { normalizeCourseScorecard } from "../server/courses/_internal/course-normalization.ts";
 import { coursePayload, externalId } from "./fixtures/course.mjs";
 
 const normalize = (payload) => normalizeCourseScorecard(payload, externalId, 42);

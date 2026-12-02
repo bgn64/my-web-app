@@ -1,10 +1,12 @@
+/** Coordinates route UI using shared resource models and application adapters. */
+
 "use client";
 
 import { useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
-import type { Course, CourseCatalogPage } from "../../../../_features/courses/types";
-import { startRound } from "../../../../_features/rounds/actions";
+import type { Course, CourseCatalogPage } from "../../../../../shared/courses/types";
+import { startRound } from "../../../actions";
 
 type CoursePickerProps = {
 	initialCatalog: CourseCatalogPage;
@@ -145,7 +147,7 @@ function useCourseCatalog(initialCatalog: CourseCatalogPage)
 }
 
 type CourseResultsProps = {
-	courses: Course[];
+	courses: readonly Course[];
 	failedSearch: string | null;
 	isSearching: boolean;
 	isPending: boolean;

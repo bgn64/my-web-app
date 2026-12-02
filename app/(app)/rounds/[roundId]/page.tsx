@@ -4,12 +4,12 @@
  */
 
 import { notFound, redirect } from "next/navigation";
-import { parseId } from "../../../_lib/parse-id";
-import { requireUser } from "../../../_features/auth/session";
-import { getRound } from "../../../_features/rounds/data";
-import { relativeScore, summarize } from "../../../_features/rounds/golf-summary";
+import { parseId } from "../../../../shared/parse-id";
+import { requireUser } from "../../../_lib/session";
+import { getRound } from "../../../../server/rounds/queries";
+import { relativeScore, summarize } from "../../../../shared/rounds/golf-summary";
 import { RoundScorecardTable } from "./_components/round-scorecard-table";
-import type { RoundPlayer } from "../../../_features/rounds/types";
+import type { RoundPlayer } from "../../../../shared/rounds/types";
 import { PlayerIdentity } from "./_components/player-identity";
 
 type RoundDetailPageProps = {
@@ -60,8 +60,8 @@ export default async function RoundDetailPage({ params }: RoundDetailPageProps)
 		notFound();
 	}
 
-	const user = await requireUser(`/rounds/${id}`);
-	const round = await getRound(user.id, id);
+	await requireUser(`/rounds/${id}`);
+	const round = await getRound(id);
 
 	if (!round)
 	{

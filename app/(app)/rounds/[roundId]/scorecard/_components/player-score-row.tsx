@@ -4,9 +4,9 @@
  */
 
 import { PlayerIdentity } from "../../_components/player-identity";
-import { relativeScore } from "../../../../../_features/rounds/golf-summary";
-import type { summarize } from "../../../../../_features/rounds/golf-summary";
-import type { RoundHole } from "../../../../../_features/rounds/types";
+import { relativeScore } from "../../../../../../shared/rounds/golf-summary";
+import type { summarize } from "../../../../../../shared/rounds/golf-summary";
+import type { RoundHole } from "../../../../../../shared/rounds/types";
 
 type RunningScoreProps = {
 	summary: ReturnType<typeof summarize>;

@@ -1,7 +1,9 @@
+/** Coordinates route UI using shared resource models and application adapters. */
+
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { authClient } from "../../_features/auth/auth-client";
+import { authClient } from "../../_lib/auth-client";
 
 type AuthFormProps = {
 	next?: string;

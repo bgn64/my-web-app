@@ -1,4 +1,6 @@
-export function summarize(holes: {
+/** Calculates stroke totals and relative-to-par labels without server dependencies. */
+
+export function summarize(holes: readonly {
 	par: number;
 	strokes: number | null;
 }[])
@@ -24,3 +26,4 @@ export function relativeScore(value: number)
 
 	return value > 0 ? `+${value}` : String(value);
 }
+

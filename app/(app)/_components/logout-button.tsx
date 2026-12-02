@@ -1,8 +1,10 @@
+/** Coordinates route UI using shared resource models and application adapters. */
+
 "use client";
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { authClient } from "../../_features/auth/auth-client";
+import { authClient } from "../../_lib/auth-client";
 
 export function LogoutButton()
 {

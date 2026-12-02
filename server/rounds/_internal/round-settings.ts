@@ -6,11 +6,11 @@
 import "server-only";
 
 import type { PoolClient } from "pg";
-import { getDb } from "../../_lib/db";
-import { getSession } from "../auth/session";
-import type { Result } from "./operations";
-import type { GuestPlayerSettings, RoundSettingsInput, StatSettings } from "./types";
-import { isStatKind, isStatName } from "./golf-stats";
+import { getDb } from "../../db";
+import { getSession } from "../../accounts/queries";
+import type { Result } from "../../../shared/rounds/result";
+import type { GuestPlayerSettings, RoundSettingsInput, StatSettings } from "../../../shared/rounds/types";
+import { isStatKind, isStatName } from "../../../shared/rounds/golf-stats";
 
 type StoredGuest = {
 	id: number;
@@ -278,7 +278,6 @@ async function applySettings(client: PoolClient, roundId: number, input: RoundSe
 export async function saveRoundSettings(
 	roundId: number,
 	input: unknown,
-	invalidate: (roundId: number) => void,
 ): Promise<Result>
 {
 	const session = await getSession();
@@ -300,7 +299,6 @@ export async function saveRoundSettings(
 	}
 
 	let client: PoolClient | undefined;
-	let committed = false;
 
 	try
 	{
@@ -322,13 +320,11 @@ export async function saveRoundSettings(
 		}
 
 		await client.query("COMMIT");
-		committed = true;
-		invalidate(roundId);
 		return result;
 	}
 	catch (error)
 	{
-		if (client && !committed)
+		if (client)
 		{
 			await client.query("ROLLBACK");
 		}
@@ -336,9 +332,7 @@ export async function saveRoundSettings(
 		console.error("Could not save round settings:", error);
 		return {
 			ok: false,
-			error: committed
-				? "Settings saved, but the page could not refresh. Reload to check the round."
-				: "Settings not saved. Please try again.",
+			error: "Settings not saved. Please try again.",
 		};
 	}
 	finally

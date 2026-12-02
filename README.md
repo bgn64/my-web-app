@@ -5,10 +5,31 @@ A mobile-first golf scorecard built with Next.js, Better Auth, and PostgreSQL, u
 ## Application structure
 
 Routes and their private UI live together under `app`; shared presentation is in `app/_components`.
-`app/_features` owns authentication, course data and normalization, and round operations and scoring.
-Shared database connectivity and ID parsing live in `app/_lib`. Server Actions delegate round work
-to the rounds feature, while route handlers retain HTTP concerns. The existing `tests` directory
-exercises these modules and route-local behavior.
+Runtime database access is centralized under `server`, organized by resource:
+`accounts` owns Better Auth and session lookup, `courses` owns catalog/scorecard data, and
+`rounds` owns rounds, players, scores, and stats. Use each resource's `queries.ts` and
+`commands.ts` APIs; `_internal` modules and `server/db.ts` are not application entry points.
+These APIs resolve the current session and enforce access rules themselves.
+
+Public resource contracts live in `shared/accounts`, `shared/courses`, and `shared/rounds`.
+Read models have readonly properties and nested collections; this is a TypeScript contract,
+not runtime freezing. Shared also contains reusable golf calculations and domain rules,
+while ID parsing lives in `shared/parse-id.ts`. UI drafts remain separately editable.
+Database query-result types, stored snapshot validation, database-to-model mapping, and
+provider normalization belong to each resource's `server/<resource>/_internal` modules.
+Queries return the public models directly; callers never need to parse database shapes.
+Account queries expose only the current user's ID, name, and email, not Better Auth's raw
+session records. Better Auth's own HTTP handlers keep their provider-defined contracts.
+
+`app/_lib` contains the browser auth client and page-level sign-in redirect helper.
+The Server Actions in `app/(app)/actions.ts` delegate writes to resource commands, then
+revalidate pages after successful commits. Route handlers retain HTTP concerns and Server
+Components call resource queries directly. ESLint enforces these import boundaries.
+The existing `tests` directory exercises resource behavior and route-local behavior.
+
+Migrations and catalog scripts remain separate from the runtime API. The sample seed shares
+the course resource's Node-compatible transaction-scoped scorecard writer; it does not use
+request sessions or the authenticated application API.
 
 The scoring route's `RoundScoring` component coordinates selection, saving, and round completion.
 Its private components separate hole navigation, player rows, score entry, save status, and close

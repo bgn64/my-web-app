@@ -7,10 +7,10 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { closeRound, saveScore, saveStatValue } from "../../../../../_features/rounds/actions";
-import type { RoundPlayer } from "../../../../../_features/rounds/types";
-import { summarize } from "../../../../../_features/rounds/golf-summary";
-import { updateStatValue } from "../../../../../_features/rounds/golf-stats";
+import { closeRound, saveScore, saveStatValue } from "../../../../actions";
+import type { RoundPlayer } from "../../../../../../shared/rounds/types";
+import { summarize } from "../../../../../../shared/rounds/golf-summary";
+import { updateStatValue } from "../../../../../../shared/rounds/golf-stats";
 import { RoundScorecardTable } from "../../_components/round-scorecard-table";
 import { ScoreSaveQueue } from "./score-save-queue";
 import { HoleNavigation } from "./hole-navigation";
@@ -63,7 +63,7 @@ function useUnsavedScoreWarning(saveQueue: ScoreSaveQueue)
 
 type RoundScoringProps = {
 	roundId: number;
-	initialPlayers: RoundPlayer[];
+	initialPlayers: readonly RoundPlayer[];
 	initialHole: number;
 };
 

@@ -1,9 +1,11 @@
+/** Coordinates route UI using shared resource models and application adapters. */
+
 "use client";
 
 import { useRef, useState } from "react";
 import type { FormEvent, RefObject, SyntheticEvent } from "react";
-import type { StatKind } from "../../../../../_features/rounds/types";
-import { isStatKind, isStatName } from "../../../../../_features/rounds/golf-stats";
+import type { StatKind } from "../../../../../../shared/rounds/types";
+import { isStatKind, isStatName } from "../../../../../../shared/rounds/golf-stats";
 import { useRoundDialog } from "../../_components/use-round-dialog";
 
 type StatDialogProps = {
