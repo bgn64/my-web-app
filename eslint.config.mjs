@@ -24,6 +24,7 @@ const accountInitialization = {
 	regex: "(?:^|/)server/accounts/auth(?:\\.[cm]?[jt]s)?$",
 	message: "Only the Better Auth HTTP adapter may import account initialization.",
 };
+const resources = ["accounts", "courses", "rounds", "feedback"];
 
 const eslintConfig = defineConfig([
 	...nextVitals,
@@ -68,9 +69,9 @@ const eslintConfig = defineConfig([
 			}],
 		},
 	},
-	...["accounts", "courses", "rounds"].map((resource) =>
+	...resources.map((resource) =>
 	{
-		const otherResources = ["accounts", "courses", "rounds"].filter((name) => name !== resource).join("|");
+		const otherResources = resources.filter((name) => name !== resource).join("|");
 		return {
 			files: [`server/${resource}/**/*.{ts,tsx}`],
 			rules: {

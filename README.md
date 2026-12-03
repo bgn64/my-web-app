@@ -7,7 +7,8 @@ A mobile-first golf scorecard built with Next.js, Better Auth, and PostgreSQL, u
 Routes and their private UI live together under `app`; shared presentation is in `app/_components`.
 Runtime database access is centralized under `server`, organized by resource:
 `accounts` owns Better Auth and session lookup, `courses` owns catalog/scorecard data, and
-`rounds` owns rounds, players, scores, and stats. Use each resource's `queries.ts` and
+`rounds` owns rounds, players, scores, and stats; `feedback` owns user submissions.
+Use each resource's `queries.ts` and
 `commands.ts` APIs; `_internal` modules and `server/db.ts` are not application entry points.
 These APIs resolve the current session and enforce access rules themselves.
 
@@ -64,6 +65,28 @@ Set `APP_ENV=production` for deployments and run `docker compose up --build`. Co
 Schema migrations create empty golf tables. The separate import command loads a frozen US catalog of **15,667 courses** from [data/course-catalog.json](./data/course-catalog.json), without requiring internet access. It validates the whole file and applies it transactionally, inserting missing courses and updating changed metadata by provider/external ID. Internal course IDs, cached scorecards, and round snapshots are preserved. Identical imports report unchanged entries; entries absent from the file are not deleted. Reimporting restores catalog metadata edited locally and reinserts entries deleted locally, without reconnecting historical rounds to newly inserted IDs. Course editing and automatic synchronization are not included.
 
 **Existing databases:** Changing `PGDATABASE`, `PGUSER`, or `PGPASSWORD` does not rename the database or role or change the password in an initialized volume. If you need to keep your data, back it up and plan the database changes separately before switching settings. For disposable development data, use a fresh volume, then migrate and import. Removing the old volume deletes all local accounts and rounds; restarting or removing only its container does not. Do not run the rewritten golf migration history against a database that already ran the older migrations.
+
+## Feedback
+
+Signed-in users can choose **Send Feedback** from the avatar menu and send up to 2,000 characters.
+Submissions can't be viewed, edited, or deleted in the app. If an account is deleted, its feedback
+text is retained without the account link.
+
+After running migrations, operators with database access can export feedback as plain text, newest
+first. On the host, export the same `PG*` variables used for migration, then run:
+
+```bash
+npm run --silent feedback:dump > feedback.txt
+```
+
+With Docker Compose, run:
+
+```bash
+docker compose run --rm --build -T migrate npm run --silent feedback:dump > feedback.txt
+```
+
+The export contains timestamps, current account contact details where available, and user-entered
+text. Treat the output as private and don't commit it.
 
 ## Course data
 
