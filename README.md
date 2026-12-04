@@ -1,36 +1,88 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Web app
 
-## Getting Started
+This repository contains two independent TypeScript projects:
 
-First, run the development server:
+- [frontend/](./frontend): the existing Next.js application.
+- [backend/](./backend): a Fastify REST API running on Node.js.
+- [compose.yaml](./compose.yaml): builds and runs both as separate containers.
 
-```bash
+Each project has its own dependencies, lockfile, and build commands. Run npm
+commands from the relevant project directory rather than the repository root.
+
+## Local development
+
+Use Node.js 22. In one terminal:
+
+```powershell
+cd backend
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+In another terminal, starting from the repository root:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Open http://localhost:3000. The backend listens on port 8080.
+The existing frontend environment file has moved with the app into `frontend/`.
+To customize the API address, set `BACKEND_URL` in `frontend/.env.local`;
+see [frontend/.env.example](./frontend/.env.example). It defaults to
+`http://localhost:8080` for local development.
 
-## Learn More
+## API requests
 
-To learn more about Next.js, take a look at the following resources:
+Browser code calls relative paths, such as `fetch("/api/health")`.
+Next.js rewrites all `/api/*` requests to the backend, preserving the `/api`
+prefix, without requiring a Next.js Route Handler for each endpoint.
+The health endpoint returns `{"status":"ok"}`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Next.js server code can call the backend directly using `BACKEND_URL`.
+Do not prefix this variable with `NEXT_PUBLIC_` or put secrets in frontend code.
+The backend is responsible for validation, authentication, and authorization;
+the starter health endpoint is public.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Containers
 
-## Deploy on Vercel
+With Docker running, from the repository root:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```powershell
+docker compose up --build -d
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Open http://localhost:3000 or http://localhost:3000/api/health.
+Only the frontend port is published, bound to the local machine. The backend is
+reachable by the frontend at `http://backend:8080` on the Compose network.
+Compose waits for the backend health check before starting the frontend.
+The images run production builds, not development servers with hot reload.
+
+The rewrite destination is baked into the frontend build. Compose supplies
+`BACKEND_URL` both at build time (for rewrites) and runtime (for server code).
+If the backend address changes, update both values in
+[compose.yaml](./compose.yaml) and rebuild the frontend image.
+Local environment files are excluded from Docker builds.
+
+Stop the containers:
+
+```powershell
+docker compose down
+```
+
+## Validation
+
+From `frontend/`:
+
+```powershell
+npm run lint
+npm run build
+```
+
+From `backend/`:
+
+```powershell
+npm test
+npm run build
+```
