@@ -1,0 +1,7 @@
+services:
+  frontend:
+    ports:
+      - "127.0.0.1:3000:3000"
+  database:
+    ports:
+      - "127.0.0.1:5432:5432"

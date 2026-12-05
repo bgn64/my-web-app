@@ -6,8 +6,6 @@ services:
         BACKEND_URL: http://backend:8080
     environment:
       BACKEND_URL: http://backend:8080
-    ports:
-      - "127.0.0.1:3000:3000"
     depends_on:
       backend:
         condition: service_healthy
@@ -15,6 +13,18 @@ services:
   backend:
     build:
       context: ./backend
+      target: runtime
+    environment: &backend-environment
+      PGHOST: database
+      PGPORT: "5432"
+      PGDATABASE: webapp
+      PGUSER: webapp
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in the root .env}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test:
         - CMD
@@ -25,3 +35,30 @@ services:
       timeout: 3s
       retries: 5
       start_period: 5s
+
+  migrate:
+    build:
+      context: ./backend
+      target: migrate
+    environment: *backend-environment
+    depends_on:
+      database:
+        condition: service_healthy
+
+  database:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: webapp
+      POSTGRES_USER: webapp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U webapp -d webapp"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  postgres-data:
