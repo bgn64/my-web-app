@@ -7,13 +7,10 @@ import { buildApp } from "../src/app.js";
 import { createAuth } from "../src/auth.js";
 import { registerAuthRoutes } from "../src/auth-routes.js";
 import { createPool } from "../src/db.js";
+import { createTestPool } from "./database.js";
 
 test("persistent username/password authentication", async (t) => {
-  const connectionString = process.env.TEST_DATABASE_URL;
-  assert.ok(connectionString, "Set TEST_DATABASE_URL to a dedicated PostgreSQL database ending in _test. See README.");
-  assert.match(new URL(connectionString).pathname, /\/[a-zA-Z0-9_]+_test$/, "Refusing to use a database whose name does not end in _test.");
-
-  const pool = createPool({ connectionString });
+  const pool = createTestPool();
   const app = buildApp();
   app.log.level = "silent";
   const prefix = `test_${randomBytes(8).toString("hex")}`;
@@ -35,8 +32,6 @@ test("persistent username/password authentication", async (t) => {
     }
   });
 
-  const migration = await getMigrations(auth.options);
-  await migration.runMigrations();
   const repeatedMigration = await getMigrations(auth.options);
   assert.equal(repeatedMigration.toBeCreated.length, 0);
   assert.equal(repeatedMigration.toBeAdded.length, 0);

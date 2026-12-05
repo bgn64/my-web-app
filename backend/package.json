@@ -8,10 +8,13 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "test": "tsx --test test/app.test.ts",
-    "test:integration": "tsx --test test/auth.test.ts",
-    "db:migrate": "auth migrate --config ./src/migration-auth.ts --yes"
+    "test:integration": "tsx test/setup-database.ts && tsx --test --test-concurrency=1 test/auth.test.ts test/transactions.test.ts",
+    "db:migrate:auth": "auth migrate --config ./src/migration-auth.ts --yes",
+    "db:migrate:app": "tsx src/migrate-app.ts",
+    "db:migrate": "npm run db:migrate:auth && npm run db:migrate:app"
   },
   "dependencies": {
+    "ajv": "^8.17.1",
     "better-auth": "1.7.29",
     "fastify": "^5.0.0",
     "pg": "^8.23.1"
@@ -20,6 +23,7 @@
     "@types/node": "^22.0.0",
     "@types/pg": "^8.15.0",
     "auth": "1.7.29",
+    "node-pg-migrate": "9.0.1",
     "tsx": "^4.0.0",
     "typescript": "^5.0.0"
   }

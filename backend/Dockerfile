@@ -7,6 +7,7 @@ COPY src ./src
 RUN npm run build
 
 FROM build AS migrate
+COPY migrations ./migrations
 CMD ["npm", "run", "db:migrate"]
 
 FROM build AS production-deps

@@ -63,7 +63,7 @@ but retains accounts and sessions. Removing the database volume destroys them.
 Changing `POSTGRES_PASSWORD` in an environment file does not change the password
 inside an already-initialized database.
 
-To re-run the idempotent migrations explicitly:
+To apply pending migrations explicitly:
 
 ```powershell
 docker compose run --rm migrate
@@ -71,6 +71,37 @@ docker compose run --rm migrate
 
 The CLI is version-pinned and included only in the migration image, not the
 production API image. These images do not provide development hot reload.
+
+### Database migrations
+
+`npm run db:migrate` runs two steps in order, stopping if either fails:
+
+1. `npm run db:migrate:auth`: Better Auth's schema migrations.
+2. `npm run db:migrate:app`: versioned application SQL migrations with
+   node-pg-migrate.
+
+Compose's one-shot `migrate` service runs this combined command before the API
+starts. Application migrations live in [backend/migrations/](./backend/migrations)
+and are recorded in `app_migrations`. Pending migrations execute in a transaction
+with advisory locking; already-applied migrations are not re-run.
+Keep applied migration files unchanged and add a new migration for later changes.
+The first application migration creates the user-owned `transactions` table,
+which references Better Auth's user IDs.
+
+To scaffold a future application migration, from `backend/`:
+
+```powershell
+npx node-pg-migrate create describe-your-change --migration-file-language sql
+```
+
+Fill in its SQL, then run `npm run db:migrate`. Application-specific migrations
+can be run alone with `npm run db:migrate:app` after the auth schema exists.
+Rebuild the migration image when migration files or tools change:
+
+```powershell
+docker compose build migrate
+docker compose run --rm migrate
+```
 
 ### How auth migrations work
 
@@ -81,7 +112,7 @@ using the same [auth configuration](./backend/src/auth.ts) as the running API.
 The CLI needs that instance to determine the schema required by Better Auth
 and its username plugin.
 
-`npm run db:migrate` in `backend/` runs:
+`npm run db:migrate:auth` in `backend/` runs:
 
 ```powershell
 auth migrate --config ./src/migration-auth.ts --yes
@@ -91,10 +122,8 @@ The CLI imports that file, inspects the configured database, and applies needed
 schema changes. It does not start Fastify or the HTTP server. When the schema
 already matches, there are no changes to apply.
 
-Compose runs the same npm command in its one-shot `migrate` service after the
-database becomes healthy. The API starts only after that command succeeds.
-These migrations manage Better Auth's schema, not future application-specific
-tables.
+This auth step manages Better Auth's schema only. Application tables are managed
+by the separate versioned SQL migrations described above.
 
 ## Host development
 
@@ -176,13 +205,59 @@ The Next.js rewrite destination is baked into the frontend build. Compose sets
 address changes, update both settings in [compose.yaml](./compose.yaml) and
 rebuild the frontend image.
 
+## Budget transactions
+
+All transaction endpoints require authentication and return
+`Cache-Control: no-store`. Ownership always comes from the session; clients
+cannot supply a user ID. A transaction contains only `id`, `date`, `description`,
+`type`, and `amount`.
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /api/transactions` | `200 {"transactions":[...]}` containing all of the user's saved transactions, ordered by date descending, then ID ascending. Empty list is `{"transactions":[]}`. |
+| `POST /api/transactions` | `201 {"transaction":{...}}` containing the created transaction and its server-generated UUID. |
+| `DELETE /api/transactions/:id` | Hard-delete an owned transaction: `204` with no body. Missing or another user's ID returns `404 {"error":"Transaction not found"}`. |
+
+Example POST body:
+
+```json
+{
+  "date": "2026-12-04",
+  "description": "",
+  "type": "debit",
+  "amount": "125.50"
+}
+```
+
+- Date must be a real calendar date in `YYYY-MM-DD`, years 0001-9999. Past and
+  future dates are allowed. Dates are not converted to timestamps/timezones.
+- Description is a required string; blank and whitespace-only values are
+  allowed and preserved.
+- Type is `credit` (earned) or `debit` (spent).
+- Amount is a strictly positive decimal **string** with exactly two decimal
+  places, from `"0.01"` to `"9999999999.99"`. JSON numbers, negative/zero amounts,
+  leading zeros, exponent notation, and extra decimal places are rejected.
+  PostgreSQL stores exact NUMERIC values; JavaScript floating-point conversion
+  is not used. This slice assumes one implicit currency.
+- No check numbers are supported. Unknown fields, missing fields, invalid dates,
+  invalid types/amounts, and malformed delete UUIDs return `400`.
+- Missing/invalid sessions return `401`. Cross-user deletion is indistinguishable
+  from deletion of a nonexistent ID.
+- POST/DELETE reject a supplied Origin other than `BETTER_AUTH_URL`, including
+  `"null"`, and reject explicit `Sec-Fetch-Site: cross-site`. Non-browser clients
+  may omit Origin, but must still send the session cookie. GET does not mutate
+  transactions. Backend errors remain errors, not empty-list/success fallbacks.
+
+No budgeting frontend UI, editing, categories, filtering, pagination, or balance
+calculations are included yet.
+
 ## Validation
 
 From `frontend/`: `npm run lint` and `npm run build`.
 From `backend/`: `npm test` and `npm run build`.
 
-Database-backed auth tests are separate from the database-independent health
-test. Start the localhost-published database as described under host development,
+Database-backed auth and transaction tests are separate from the
+database-independent health test. Start the localhost-published database as described under host development,
 then create a **dedicated disposable test database**:
 
 ```powershell
@@ -197,8 +272,9 @@ $env:TEST_DATABASE_URL = "postgresql://webapp:<password>@localhost:5432/webapp_a
 npm run test:integration
 ```
 
-The test command refuses database names not ending in `_test`. It applies the
-auth schema, uses unique test accounts, and deletes those accounts afterward;
+The test command refuses database names not ending in `_test`. It applies auth
+and application migrations once before running both integration suites, uses
+unique test accounts, and deletes those accounts and their transactions afterward;
 it never truncates the database. Do not point it at application data. A missing
 test URL fails with setup instructions rather than silently skipping tests.
 
