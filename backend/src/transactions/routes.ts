@@ -1,9 +1,10 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifySchemaValidationError } from "fastify";
 import type { Pool } from "pg";
 import type { Auth } from "../auth.js";
 import { configureResourceRoutes, uuidSchema } from "../resource-routes.js";
 import {
   addTransaction,
+  addTransactions,
   categorizeTransaction,
   listTransactions,
   removeTransaction,
@@ -43,6 +44,12 @@ const transactionSchema = {
     ...properties,
   },
 };
+const transactionInputSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: Object.keys(properties),
+  properties,
+};
 
 export function registerTransactionRoutes(
   app: FastifyInstance,
@@ -70,12 +77,7 @@ export function registerTransactionRoutes(
 
     routes.post<{ Body: TransactionInput }>("/api/transactions", {
       schema: {
-        body: {
-          type: "object",
-          additionalProperties: false,
-          required: Object.keys(properties),
-          properties,
-        },
+        body: transactionInputSchema,
         response: {
           201: {
             type: "object",
@@ -87,6 +89,41 @@ export function registerTransactionRoutes(
     }, async (request, reply) => {
       const transaction = await addTransaction(pool, request.userId, request.body);
       return reply.code(201).send({ transaction });
+    });
+
+    routes.post<{ Body: { transactions: TransactionInput[] } }>("/api/transactions/bulk", {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["transactions"],
+          properties: {
+            transactions: { type: "array", minItems: 1, maxItems: 1000, items: transactionInputSchema },
+          },
+        },
+        response: {
+          201: {
+            type: "object",
+            required: ["transactions"],
+            properties: { transactions: { type: "array", items: transactionSchema } },
+          },
+        },
+      },
+    }, async (request, reply) => {
+      if (request.validationError) {
+        const errors = request.validationError.validation.map((error: FastifySchemaValidationError) => {
+          const row = /^\/transactions\/(\d+)(?:\/|$)/.exec(error.instancePath);
+          return {
+            index: row ? Number(row[1]) : null,
+            path: error.instancePath,
+            message: error.message,
+          };
+        });
+        return reply.code(400).send({ error: "Invalid transaction batch", errors });
+      }
+      const transactions = await addTransactions(pool, request.userId, request.body.transactions);
+      return reply.code(201).send({ transactions });
     });
 
     routes.patch<{ Params: { id: string }; Body: { budgetItemId: string | null } }>("/api/transactions/:id", {

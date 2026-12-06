@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
 import type { Transaction } from "../src/transactions/queries.js";
+import { addTransactions } from "../src/transactions/queries.js";
 import { setupResourceTests } from "./resources.js";
 
 test("user-owned budget transactions", async (t) => {
@@ -39,6 +40,7 @@ test("user-owned budget transactions", async (t) => {
     for (const options of [
       { method: "GET", url: "/api/transactions" },
       { method: "POST", url: "/api/transactions", payload: { invalid: true } },
+      { method: "POST", url: "/api/transactions/bulk", payload: {} },
       { method: "PATCH", url: "/api/transactions/not-a-uuid", payload: {} },
       { method: "DELETE", url: "/api/transactions/not-a-uuid" },
     ] satisfies InjectOptions[]) {
@@ -67,6 +69,60 @@ test("user-owned budget transactions", async (t) => {
     assert.equal(transaction(whitespace).description, "  ");
     const result = await list();
     assert.ok(result.json<{ transactions: Transaction[] }>().transactions.some((value) => value.id === owned.id && value.amount === "125.50"));
+  });
+
+  await t.test("bulk creation preserves input order, exact values, ownership, and allows the batch limit", async () => {
+    const inputs = [
+      { ...valid, date: "9999-12-31", amount: "9999999999.99" },
+      { ...valid, date: "0001-01-01", amount: "0.01" },
+      { ...valid, date: "0001-01-01", amount: "0.01" },
+    ];
+    const response = await request(first.cookie, { method: "POST", url: "/api/transactions/bulk",
+      payload: { transactions: inputs } });
+    assert.equal(response.statusCode, 201, response.body);
+    assert.equal(response.headers["cache-control"], "no-store");
+    const created = response.json<{ transactions: Transaction[] }>().transactions;
+    assert.deepEqual(created, inputs.map((input, index) => ({ id: created[index].id, ...input, budgetItemId: null })));
+    assert.equal(new Set(created.map((value) => value.id)).size, inputs.length);
+    const other = (await list(second.cookie)).json<{ transactions: Transaction[] }>().transactions;
+    assert.ok(!other.some((value) => created.some((row) => row.id === value.id)));
+    const maximum = await request(first.cookie, { method: "POST", url: "/api/transactions/bulk",
+      payload: { transactions: Array.from({ length: 1000 }, () => valid) } });
+    assert.equal(maximum.statusCode, 201, maximum.body);
+    assert.equal(maximum.json<{ transactions: Transaction[] }>().transactions.length, 1000);
+  });
+
+  await t.test("invalid bulk requests report row indexes and never partially insert", async () => {
+    const before = (await list()).json();
+    for (const [payload, index] of [
+      [{ transactions: [valid, { ...valid, date: "2026-02-30" }] }, 1],
+      [{ transactions: [valid, { ...valid, amount: "0.00" }] }, 1],
+      [{ transactions: [{ ...valid, budgetItemId: null }] }, 0],
+      [{ transactions: [valid, { ...valid, userId: second.id }] }, 1],
+      [{ transactions: [] }, null],
+      [{ transactions: Array.from({ length: 1001 }, () => valid) }, null],
+      [{ transactions: "invalid" }, null],
+      [{}, null],
+      [{ transactions: [valid], extra: true }, null],
+    ] as const) {
+      const response = await request(first.cookie, { method: "POST", url: "/api/transactions/bulk", payload });
+      assert.equal(response.statusCode, 400, response.body);
+      assert.equal(response.headers["cache-control"], "no-store");
+      const data = response.json<{ error: string; errors: { index: number | null; path: string; message: string }[] }>();
+      assert.equal(data.error, "Invalid transaction batch");
+      assert.equal(data.errors[0].index, index);
+      assert.equal(typeof data.errors[0].path, "string");
+      assert.equal(typeof data.errors[0].message, "string");
+    }
+    assert.deepEqual((await list()).json(), before);
+    const oversized = await request(first.cookie, { method: "POST", url: "/api/transactions/bulk",
+      payload: { transactions: [{ ...valid, description: "a".repeat(1024 * 1024) }] } });
+    assert.equal(oversized.statusCode, 413, oversized.body);
+    assert.deepEqual((await list()).json(), before);
+    await assert.rejects(addTransactions(pool, first.id, [
+      { ...valid, type: "debit" }, { ...valid, type: "debit", amount: "-1.00" },
+    ]), { code: "23514" });
+    assert.deepEqual((await list()).json(), before);
   });
 
   await t.test("valid boundary amounts and calendar dates remain exact", async () => {
@@ -246,7 +302,10 @@ test("user-owned budget transactions", async (t) => {
       const patchResponse = await request(first.cookie, {
         method: "PATCH", url: `/api/transactions/${transaction(kept).id}`, payload: { budgetItemId: null }, headers,
       });
-      for (const response of [createResponse, deleteResponse, patchResponse]) {
+      const bulkResponse = await request(first.cookie, {
+        method: "POST", url: "/api/transactions/bulk", payload: { transactions: [valid] }, headers,
+      });
+      for (const response of [createResponse, deleteResponse, patchResponse, bulkResponse]) {
         assert.equal(response.statusCode, 403, response.body);
         assert.deepEqual(response.json(), { error: "Forbidden" });
       }
@@ -255,6 +314,10 @@ test("user-owned budget transactions", async (t) => {
       method: "POST", url: "/api/transactions", payload: valid, headers: { cookie: first.cookie },
     });
     assert.equal(created.statusCode, 201, created.body);
+    const bulk = await app.inject({
+      method: "POST", url: "/api/transactions/bulk", payload: { transactions: [valid] }, headers: { cookie: first.cookie },
+    });
+    assert.equal(bulk.statusCode, 201, bulk.body);
     const patched = await app.inject({
       method: "PATCH", url: `/api/transactions/${transaction(created).id}`,
       payload: { budgetItemId: null }, headers: { cookie: first.cookie },

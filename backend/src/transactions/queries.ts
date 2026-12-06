@@ -37,6 +37,28 @@ export async function addTransaction(pool: Pool, userId: string, input: Transact
   return transaction;
 }
 
+export async function addTransactions(pool: Pool, userId: string, inputs: readonly TransactionInput[]) {
+  const ids = inputs.map(() => randomUUID());
+  const values: string[] = [];
+  const parameters: string[] = [];
+  for (const [index, input] of inputs.entries()) {
+    const offset = parameters.length;
+    values.push(`(${[1, 2, 3, 4, 5, 6].map((n) => `$${offset + n}`).join(", ")})`);
+    parameters.push(ids[index], userId, input.date, input.description, input.type, input.amount);
+  }
+  const result = await pool.query<Transaction>(
+    `INSERT INTO transactions (id, user_id, date, description, type, amount)
+     VALUES ${values.join(", ")} RETURNING ${projection}`,
+    parameters,
+  );
+  const byId = new Map(result.rows.map((transaction) => [transaction.id, transaction]));
+  return ids.map((id) => {
+    const transaction = byId.get(id);
+    if (!transaction) throw new Error("Transaction batch insert did not return every row.");
+    return transaction;
+  });
+}
+
 export async function removeTransaction(pool: Pool, userId: string, id: string) {
   const result = await pool.query(
     "DELETE FROM transactions WHERE id = $1 AND user_id = $2",
