@@ -4,6 +4,7 @@ import { registerAuthRoutes } from "./auth-routes.js";
 import { loadConfig } from "./config.js";
 import { createPool } from "./db.js";
 import { registerTransactionRoutes } from "./transactions/routes.js";
+import { registerBudgetRoutes } from "./budgets/routes.js";
 
 const app = buildApp();
 
@@ -29,6 +30,7 @@ try {
   const auth = createAuth(pool, config);
   registerAuthRoutes(app, auth);
   registerTransactionRoutes(app, pool, auth, config.publicOrigin);
+  registerBudgetRoutes(app, pool, auth, config.publicOrigin);
 
   const port = Number(process.env.PORT ?? "8080");
 

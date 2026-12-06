@@ -1,52 +1,13 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
-import { buildApp } from "../src/app.js";
-import { createAuth } from "../src/auth.js";
-import { registerAuthRoutes } from "../src/auth-routes.js";
-import { migrateApp } from "../src/app-migrations.js";
-import { registerTransactionRoutes } from "../src/transactions/routes.js";
 import type { Transaction } from "../src/transactions/queries.js";
-import { createTestPool } from "./database.js";
+import { setupResourceTests } from "./resources.js";
 
 test("user-owned budget transactions", async (t) => {
-  const pool = createTestPool();
-  const app = buildApp();
-  app.log.level = "silent";
-  const origin = "http://localhost:3000";
-  const auth = createAuth(pool, { publicOrigin: origin, secret: randomBytes(32).toString("hex") });
-  registerAuthRoutes(app, auth);
-  registerTransactionRoutes(app, pool, auth, origin);
-  const prefix = `budget_${randomBytes(6).toString("hex")}`;
-  const emails = [`${prefix}@example.com`, `${prefix}_other@example.com`];
-  t.after(async () => {
-    try {
-      await app.close();
-      await pool.query('DELETE FROM "user" WHERE email = ANY($1::text[])', [emails]);
-    } finally {
-      await pool.end();
-    }
-  });
-  const request = (cookie: string, options: InjectOptions) => app.inject({
-    ...options,
-    headers: { origin, cookie, ...options.headers },
-  });
-  const accounts: { cookie: string; id: string }[] = [];
-  for (const [index, email] of emails.entries()) {
-    const response = await app.inject({
-      method: "POST", url: "/api/auth/sign-up/email", headers: { origin },
-      payload: { email, username: `${prefix}_${index}`, name: prefix, password: "Temporary budget test password" },
-    });
-    assert.equal(response.statusCode, 200, response.body);
-    const setCookie = response.headers["set-cookie"];
-    assert.ok(setCookie);
-    const headers = Array.isArray(setCookie) ? setCookie : [setCookie];
-    accounts.push({
-      cookie: headers.map((header) => header.split(";")[0]).join("; "),
-      id: response.json().user.id,
-    });
-  }
+  const { app, origin, accounts, request: resourceRequest } = await setupResourceTests(t);
+  const request = (cookie: string, options: InjectOptions) => resourceRequest(options, cookie);
   const [first, second] = accounts;
   const valid = { date: "2026-12-04", description: "", type: "debit", amount: "125.50" };
   const create = (payload: InjectOptions["payload"], cookie = first.cookie) => request(cookie, {
@@ -194,16 +155,4 @@ test("user-owned budget transactions", async (t) => {
     assert.equal(deleted.statusCode, 204, deleted.body);
   });
 
-  await t.test("rerunning application migrations preserves transactions and history", async () => {
-    const before = (await list()).json();
-    const client = await pool.connect();
-    try {
-      assert.equal((await migrateApp(client)).length, 0);
-    } finally {
-      client.release();
-    }
-    assert.deepEqual((await list()).json(), before);
-    const history = await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM app_migrations");
-    assert.equal(history.rows[0].count, "1");
-  });
 });

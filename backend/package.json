@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "test": "tsx --test test/app.test.ts",
-    "test:integration": "tsx test/setup-database.ts && tsx --test --test-concurrency=1 test/auth.test.ts test/transactions.test.ts",
+    "test:integration": "tsx test/setup-database.ts && tsx --test --test-concurrency=1 test/auth.test.ts test/transactions.test.ts test/budgets.test.ts",
     "db:migrate:auth": "auth migrate --config ./src/migration-auth.ts --yes",
     "db:migrate:app": "tsx src/migrate-app.ts",
     "db:migrate": "npm run db:migrate:auth && npm run db:migrate:app"
