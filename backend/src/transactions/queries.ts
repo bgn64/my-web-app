@@ -10,9 +10,11 @@ export interface TransactionInput {
 
 export interface Transaction extends TransactionInput {
   readonly id: string;
+  readonly budgetItemId: string | null;
 }
 
-const projection = `id, to_char(date, 'YYYY-MM-DD') AS date, description, type, amount::text AS amount`;
+const projection = `id, to_char(date, 'YYYY-MM-DD') AS date, description, type, amount::text AS amount,
+  budget_item_id AS "budgetItemId"`;
 
 export async function listTransactions(pool: Pool, userId: string) {
   const result = await pool.query<Transaction>(
@@ -41,4 +43,20 @@ export async function removeTransaction(pool: Pool, userId: string, id: string) 
     [id, userId],
   );
   return result.rowCount === 1;
+}
+
+export async function categorizeTransaction(pool: Pool, userId: string, id: string, budgetItemId: string | null) {
+  const result = await pool.query<Transaction>(
+    `WITH category AS MATERIALIZED (
+       SELECT i.id FROM budget_items i
+       JOIN budget_item_groups g ON i.group_id = g.id
+       JOIN monthly_budgets b ON g.monthly_budget_id = b.id
+       WHERE i.id = $3 AND b.user_id = $2 FOR KEY SHARE OF i
+     )
+     UPDATE transactions SET budget_item_id = $3
+     WHERE id = $1 AND user_id = $2 AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM category))
+     RETURNING ${projection}`,
+    [id, userId, budgetItemId],
+  );
+  return result.rows[0] ?? null;
 }

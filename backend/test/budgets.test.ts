@@ -213,6 +213,10 @@ test("monthly budget hierarchy", async (t) => {
     const transaction = await request({ method: "POST", url: "/api/transactions",
       payload: { date: "2026-12-05", description: "", type: "credit", amount: "1.00" } });
     assert.equal(transaction.statusCode, 201, transaction.body);
+    const linked = await request({ method: "PATCH",
+      url: `/api/transactions/${transaction.json<{ transaction: { id: string } }>().transaction.id}`,
+      payload: { budgetItemId: item.id } });
+    assert.equal(linked.statusCode, 200, linked.body);
     const snapshot = async () => Promise.all([
       "/api/transactions",
       "/api/monthly-budgets",

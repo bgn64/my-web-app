@@ -25,7 +25,7 @@ export function configureResourceRoutes(routes: FastifyInstance, auth: Auth, pub
       return reply;
     }
     request.userId = session.user.id;
-    if (request.method === "POST" || request.method === "DELETE") {
+    if (request.method === "POST" || request.method === "DELETE" || request.method === "PATCH") {
       const origin = request.headers.origin;
       if (
         (origin !== undefined && origin !== publicOrigin) ||

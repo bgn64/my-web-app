@@ -6,7 +6,7 @@ import type { Transaction } from "../src/transactions/queries.js";
 import { setupResourceTests } from "./resources.js";
 
 test("user-owned budget transactions", async (t) => {
-  const { app, origin, accounts, request: resourceRequest } = await setupResourceTests(t);
+  const { app, pool, origin, accounts, request: resourceRequest } = await setupResourceTests(t);
   const request = (cookie: string, options: InjectOptions) => resourceRequest(options, cookie);
   const [first, second] = accounts;
   const valid = { date: "2026-12-04", description: "", type: "debit", amount: "125.50" };
@@ -18,12 +18,28 @@ test("user-owned budget transactions", async (t) => {
     method: "DELETE", url: `/api/transactions/${id}`,
   });
   const transaction = (response: LightMyRequestResponse) => response.json<{ transaction: Transaction }>().transaction;
+  const categorize = (id: string, budgetItemId: string | null, cookie = first.cookie) => request(cookie, {
+    method: "PATCH", url: `/api/transactions/${id}`, payload: { budgetItemId },
+  });
+  const category = async (month: number, cookie = first.cookie) => {
+    const budget = await request(cookie, { method: "POST", url: "/api/monthly-budgets", payload: { year: 2027, month } });
+    assert.equal(budget.statusCode, 201, budget.body);
+    const budgetId = budget.json<{ monthlyBudget: { id: string } }>().monthlyBudget.id;
+    const group = await request(cookie, { method: "POST", url: `/api/monthly-budgets/${budgetId}/groups`, payload: { name: "Category" } });
+    assert.equal(group.statusCode, 201, group.body);
+    const groupId = group.json<{ group: { id: string } }>().group.id;
+    const item = await request(cookie, { method: "POST", url: `/api/budget-item-groups/${groupId}/items`,
+      payload: { name: "Salary", type: "credit", amount: "0.00" } });
+    assert.equal(item.statusCode, 201, item.body);
+    return { budgetId, groupId, itemId: item.json<{ item: { id: string } }>().item.id };
+  };
   let owned: Transaction;
 
   await t.test("every endpoint requires authentication before validation", async () => {
     for (const options of [
       { method: "GET", url: "/api/transactions" },
       { method: "POST", url: "/api/transactions", payload: { invalid: true } },
+      { method: "PATCH", url: "/api/transactions/not-a-uuid", payload: {} },
       { method: "DELETE", url: "/api/transactions/not-a-uuid" },
     ] satisfies InjectOptions[]) {
       const response = await request("", options);
@@ -44,7 +60,7 @@ test("user-owned budget transactions", async (t) => {
     assert.equal(response.statusCode, 201, response.body);
     owned = transaction(response);
     assert.match(owned.id, /^[0-9a-f-]{36}$/);
-    assert.deepEqual(response.json(), { transaction: { id: owned.id, ...valid } });
+    assert.deepEqual(response.json(), { transaction: { id: owned.id, ...valid, budgetItemId: null } });
     assert.equal(response.headers["cache-control"], "no-store");
     const whitespace = await create({ ...valid, description: "  ", type: "credit" });
     assert.equal(whitespace.statusCode, 201, whitespace.body);
@@ -80,6 +96,7 @@ test("user-owned budget transactions", async (t) => {
       { ...valid, description: 123 },
       { ...valid, userId: second.id },
       { ...valid, checkNumber: "001" },
+      { ...valid, budgetItemId: null },
       ...Object.keys(valid).map((key) => {
         const input: Record<string, unknown> = { ...valid };
         delete input[key];
@@ -108,6 +125,92 @@ test("user-owned budget transactions", async (t) => {
     assert.deepEqual(values, sorted);
     assert.equal(response.headers["cache-control"], "no-store");
     assert.ok(!values.some((value) => value.id === transaction(other).id));
+  });
+
+  await t.test("categorization sets, replaces, and clears links without changing transaction values", async () => {
+    const a = await category(1);
+    const b = await category(2);
+    for (const budgetItemId of [a.itemId, a.itemId, b.itemId, null, null]) {
+      const response = await categorize(owned.id, budgetItemId);
+      assert.equal(response.statusCode, 200, response.body);
+      assert.deepEqual(response.json(), { transaction: { ...owned, budgetItemId } });
+      assert.equal(response.headers["cache-control"], "no-store");
+      const saved = (await list()).json<{ transactions: Transaction[] }>().transactions.find((value) => value.id === owned.id);
+      assert.deepEqual(saved, { ...owned, budgetItemId });
+    }
+  });
+
+  await t.test("categorization rejects invalid input and missing or foreign resources without changing the link", async () => {
+    const ownCategory = await category(3);
+    const foreignCategory = await category(1, second.cookie);
+    assert.equal((await categorize(owned.id, ownCategory.itemId)).statusCode, 200);
+    for (const [id, itemId, cookie] of [
+      [owned.id, foreignCategory.itemId, first.cookie],
+      [owned.id, randomUUID(), first.cookie],
+      [owned.id, foreignCategory.itemId, second.cookie],
+      [owned.id, null, second.cookie],
+      [randomUUID(), ownCategory.itemId, first.cookie],
+      [randomUUID(), null, first.cookie],
+    ] as const) {
+      const response = await categorize(id, itemId, cookie);
+      assert.equal(response.statusCode, 404, response.body);
+      assert.deepEqual(response.json(), { error: "Transaction or budget item not found" });
+      assert.equal(response.headers["cache-control"], "no-store");
+    }
+    for (const payload of [{}, { budgetItemId: "invalid" }, { budgetItemId: 1 }, { budgetItemId: false },
+      { budgetItemId: null, description: "Changed" }]) {
+      const response = await request(first.cookie, { method: "PATCH", url: `/api/transactions/${owned.id}`, payload });
+      assert.equal(response.statusCode, 400, response.body);
+    }
+    assert.equal((await categorize("invalid", null)).statusCode, 400);
+    assert.deepEqual((await list()).json<{ transactions: Transaction[] }>().transactions.find((value) => value.id === owned.id),
+      { ...owned, budgetItemId: ownCategory.itemId });
+    assert.equal((await categorize(owned.id, null)).statusCode, 200);
+  });
+
+  await t.test("item and ancestor deletion uncategorizes rather than deleting transactions", async () => {
+    for (const [month, resource] of [[4, "budget-items"], [5, "budget-item-groups"], [6, "monthly-budgets"]] as const) {
+      const target = await category(month);
+      assert.equal((await categorize(owned.id, target.itemId)).statusCode, 200);
+      const id = resource === "budget-items" ? target.itemId : resource === "budget-item-groups" ? target.groupId : target.budgetId;
+      const response = await request(first.cookie, { method: "DELETE", url: `/api/${resource}/${id}` });
+      assert.equal(response.statusCode, 204, response.body);
+      assert.deepEqual((await list()).json<{ transactions: Transaction[] }>().transactions.find((value) => value.id === owned.id), owned);
+    }
+  });
+
+  await t.test("categorization racing with item deletion returns not found without a dangling link", async () => {
+    const target = await category(7);
+    const blocker = await pool.connect();
+    let update: ReturnType<typeof categorize> | undefined;
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("DELETE FROM budget_items WHERE id = $1", [target.itemId]);
+      const { rows: [{ pid }] } = await blocker.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      update = categorize(owned.id, target.itemId);
+      let waiting = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const result = await pool.query<{ waiting: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1 FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'
+               AND query LIKE '%UPDATE transactions SET budget_item_id%'
+               AND $1::integer = ANY(pg_blocking_pids(pid))
+           ) AS waiting`, [pid],
+        );
+        if (result.rows[0].waiting) { waiting = true; break; }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.ok(waiting, "Categorization must wait for the item deletion");
+      await blocker.query("COMMIT");
+      const response = await update;
+      assert.equal(response.statusCode, 404, response.body);
+      assert.deepEqual((await list()).json<{ transactions: Transaction[] }>().transactions.find((value) => value.id === owned.id), owned);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+      await update;
+    }
   });
 
   await t.test("hard deletion enforces ownership and returns exact statuses", async () => {
@@ -140,7 +243,10 @@ test("user-owned budget transactions", async (t) => {
       const deleteResponse = await request(first.cookie, {
         method: "DELETE", url: `/api/transactions/${transaction(kept).id}`, headers,
       });
-      for (const response of [createResponse, deleteResponse]) {
+      const patchResponse = await request(first.cookie, {
+        method: "PATCH", url: `/api/transactions/${transaction(kept).id}`, payload: { budgetItemId: null }, headers,
+      });
+      for (const response of [createResponse, deleteResponse, patchResponse]) {
         assert.equal(response.statusCode, 403, response.body);
         assert.deepEqual(response.json(), { error: "Forbidden" });
       }
@@ -149,6 +255,11 @@ test("user-owned budget transactions", async (t) => {
       method: "POST", url: "/api/transactions", payload: valid, headers: { cookie: first.cookie },
     });
     assert.equal(created.statusCode, 201, created.body);
+    const patched = await app.inject({
+      method: "PATCH", url: `/api/transactions/${transaction(created).id}`,
+      payload: { budgetItemId: null }, headers: { cookie: first.cookie },
+    });
+    assert.equal(patched.statusCode, 200, patched.body);
     const deleted = await app.inject({
       method: "DELETE", url: `/api/transactions/${transaction(created).id}`, headers: { cookie: first.cookie },
     });

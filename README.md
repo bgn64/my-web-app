@@ -156,6 +156,11 @@ GET returns `200` with an array under `transactions`, `monthlyBudgets`, `groups`
 or `items`. POST returns `201` with the created resource under `transaction`,
 `monthlyBudget`, `group`, or `item`, including its generated UUID. Groups include
 `monthlyBudgetId`; items include `groupId`. DELETE returns `204` with no body.
+Transactions include nullable `budgetItemId`, initially `null`. Use
+`PATCH /api/transactions/:id` with `{"budgetItemId":"budget-item-uuid"}` to set or
+replace the category, or `{"budgetItemId":null}` to clear it. PATCH returns
+`200 {"transaction":{...}}`; both resources must be owned by the signed-in user.
+Categories may span months and credit/debit types.
 
 - Transaction dates are calendar dates in `YYYY-MM-DD`, years 0001-9999.
   Description is required but may be blank.
@@ -170,13 +175,13 @@ or `items`. POST returns `201` with the created resource under `transaction`,
 - Invalid or extra fields and malformed UUIDs return `400`; missing/invalid
   sessions return `401`. Missing or foreign resources/parents return `404`.
   An owned parent with no children returns an empty array.
-- POST/DELETE reject a supplied Origin differing from `BETTER_AUTH_URL` or
+- POST/PATCH/DELETE reject a supplied Origin differing from `BETTER_AUTH_URL` or
   explicit `Sec-Fetch-Site: cross-site` with `403`. Non-browser clients may omit
   Origin but still need the session cookie.
 
 **Deletion is permanent:** deleting a budget deletes its groups and items;
-deleting a group deletes its items. Budgets are not linked to transactions, so
-budget deletion never deletes transactions.
+deleting a group deletes its items. Deleting an item (directly or through its
+parents) clears affected transaction categories, never deleting the transactions.
 
 ## Validation
 
@@ -204,8 +209,8 @@ Never point it at application data.
 
 ## Current limits
 
-The budgeting API supports list/create/delete only: no editing, pagination,
-transaction linkage, or spending/balance calculations.
+The budgeting API supports list/create/delete and transaction categorization:
+no other editing, split categorization, pagination, or spending/balance calculations.
 
 Password recovery, email verification/delivery, rate limiting, OAuth, roles, and
 account management UI are not implemented. Better Auth's rate limiter is

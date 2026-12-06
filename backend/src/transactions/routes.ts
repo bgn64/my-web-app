@@ -4,6 +4,7 @@ import type { Auth } from "../auth.js";
 import { configureResourceRoutes, uuidSchema } from "../resource-routes.js";
 import {
   addTransaction,
+  categorizeTransaction,
   listTransactions,
   removeTransaction,
   type TransactionInput,
@@ -35,8 +36,12 @@ const properties = {
 const transactionSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", ...Object.keys(properties)],
-  properties: { id: { type: "string" }, ...properties },
+  required: ["id", "budgetItemId", ...Object.keys(properties)],
+  properties: {
+    id: { type: "string" },
+    budgetItemId: { ...uuidSchema, type: ["string", "null"] },
+    ...properties,
+  },
 };
 
 export function registerTransactionRoutes(
@@ -82,6 +87,35 @@ export function registerTransactionRoutes(
     }, async (request, reply) => {
       const transaction = await addTransaction(pool, request.userId, request.body);
       return reply.code(201).send({ transaction });
+    });
+
+    routes.patch<{ Params: { id: string }; Body: { budgetItemId: string | null } }>("/api/transactions/:id", {
+      schema: {
+        params: {
+          type: "object",
+          required: ["id"],
+          properties: { id: uuidSchema },
+        },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["budgetItemId"],
+          properties: { budgetItemId: { ...uuidSchema, type: ["string", "null"] } },
+        },
+        response: {
+          200: {
+            type: "object",
+            required: ["transaction"],
+            properties: { transaction: transactionSchema },
+          },
+        },
+      },
+    }, async (request, reply) => {
+      const transaction = await categorizeTransaction(pool, request.userId, request.params.id, request.body.budgetItemId);
+      if (!transaction) {
+        return reply.code(404).send({ error: "Transaction or budget item not found" });
+      }
+      return { transaction };
     });
 
     routes.delete<{ Params: { id: string } }>("/api/transactions/:id", {
