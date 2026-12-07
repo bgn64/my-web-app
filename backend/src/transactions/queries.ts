@@ -26,6 +26,38 @@ export async function listTransactions(pool: Pool, userId: string) {
 
 export interface TransactionPosition { date: string; id: string }
 
+export interface MonthlyTransaction extends Transaction { readonly budgetItemName: string | null }
+
+export async function monthlyTransactionPage(
+  pool: Pool, userId: string, budgetId: string, limit: number, status: "categorized" | "uncategorized",
+  search: string, position?: TransactionPosition,
+) {
+  const budget = await pool.query<{ year: number; month: number }>(
+    "SELECT year, month FROM monthly_budgets WHERE id = $1 AND user_id = $2", [budgetId, userId],
+  );
+  const period = budget.rows[0];
+  if (!period) return null;
+  const result = await pool.query<MonthlyTransaction>(
+    `SELECT t.id, to_char(t.date, 'YYYY-MM-DD') AS date, t.description, t.type, t.amount::text AS amount,
+       t.budget_item_id AS "budgetItemId", i.name AS "budgetItemName"
+     FROM transactions t LEFT JOIN budget_items i ON i.id = t.budget_item_id
+     LEFT JOIN monthly_budgets b ON b.id = i.monthly_budget_id AND b.user_id = t.user_id
+     WHERE t.user_id = $1 AND t.date >= make_date($2, $3, 1)
+       AND t.date < make_date($2, $3, 1) + interval '1 month'
+       AND (CASE WHEN $4 = 'categorized' THEN t.budget_item_id IS NOT NULL ELSE t.budget_item_id IS NULL END)
+       AND strpos(lower(t.description), lower($5)) > 0
+       AND ($6::date IS NULL OR t.date < $6 OR (t.date = $6 AND t.id > $7::uuid))
+       AND (i.id IS NULL OR b.id IS NOT NULL)
+     ORDER BY t.date DESC, t.id ASC LIMIT $8`,
+    [userId, period.year, period.month, status, search, position?.date ?? null, position?.id ?? null, limit + 1],
+  );
+  const transactions = result.rows.slice(0, limit);
+  const last = transactions[transactions.length - 1];
+  const nextCursor = result.rows.length > limit && last
+    ? Buffer.from(`${last.date}|${last.id}`).toString("base64url") : null;
+  return { transactions, nextCursor };
+}
+
 export async function transactionPage(
   pool: Pool, userId: string, limit: number, position?: TransactionPosition, budgetId?: string,
 ) {

@@ -20,6 +20,8 @@ export interface Transaction extends TransactionInput {
   readonly id: string; readonly budgetItemId: string | null;
 }
 export interface TransactionPage { readonly transactions: readonly Transaction[]; readonly nextCursor: string | null }
+export interface MonthlyTransaction extends Transaction { readonly budgetItemName: string | null }
+export interface MonthlyTransactionPage { readonly transactions: readonly MonthlyTransaction[]; readonly nextCursor: string | null }
 export interface BatchError { readonly index: number | null; readonly path: string; readonly message: string }
 
 export class ApiError extends Error {
@@ -73,3 +75,8 @@ export function getTransactionPage(cursor?: string, budgetId?: string, signal?: 
   return request<TransactionPage>(`/transactions?${query}`, { signal });
 }
 
+export function getMonthlyTransactionPage(budgetId: string, status: "categorized" | "uncategorized", search: string, cursor?: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ limit: "50", status, search });
+  if (cursor) query.set("cursor", cursor);
+  return request<MonthlyTransactionPage>(`/monthly-budgets/${budgetId}/transactions?${query}`, { signal });
+}

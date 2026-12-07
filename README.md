@@ -247,6 +247,14 @@ queries/cursors return `400`. With no query parameters, the existing unpaginated
 `{"transactions":[...]}` response remains unchanged. Pages are not a snapshot
 across concurrent writes; reload after imports.
 
+`GET /api/monthly-budgets/:budgetId/transactions?status=uncategorized&limit=50`
+returns the same paginated shape for transactions dated in that budget's month.
+`status` is `uncategorized` or `categorized`; any assigned item counts as
+categorized, including one from another month. Optional `search` filters
+descriptions by a case-insensitive literal substring. Each transaction also
+includes nullable `budgetItemName`. Limits, cursors, and ownership match the
+transaction pagination endpoint.
+
 `GET /api/monthly-budgets/:id` returns the budget hierarchy:
 `{"monthlyBudget":{...},"incomeGroup":{"monthlyBudgetId":"budget-uuid","items":[...]},"spendingGroups":[{...,"items":[...]}]}`.
 Income is an implicit wrapper with no ID/name or stored group row, present even
@@ -254,7 +262,7 @@ when empty. It and spending-group items include `actualAmount`, a signed decimal
 string with two decimal places (`"0.00"` when unassigned). Income nets credits
 minus debits; spending nets debits minus credits, regardless of date. Totals may exceed the maximum
 single transaction amount. The hierarchy and actuals use one database-query
-snapshot, so the budget page does not fetch transaction pages. Missing/foreign
+snapshot. Missing/foreign
 budgets return `404`. `GET /api/monthly-budgets/:budgetId/income-group` returns
 `{"incomeGroup":{"monthlyBudgetId":"budget-uuid","items":[...]}}`, including item
 actuals. Item POST/PATCH and spending-item list responses omit `actualAmount`.
@@ -276,7 +284,9 @@ missing/foreign sources `404`, and existing target periods `409`.
   Description is required but may be blank.
 - Budget year/month are integers: year 1-9999, month 1-12. Each user may have
   only one budget per period; duplicates return `409`.
-- Group/item names are trimmed and must not be blank. Duplicate names are allowed.
+- Group/item names are trimmed and must not be blank. Item names must be
+  case-insensitively unique across each monthly budget; conflicts return `409`.
+  Group names may be duplicated.
 - Transaction type is `credit` (earned) or `debit` (spent); budget item role is
   inferred from placement, not a type field. Amounts are decimal **strings**
   with exactly two decimal places, no leading zeros, and a maximum of
@@ -294,6 +304,17 @@ missing/foreign sources `404`, and existing target periods `409`.
 groups, and spending items; deleting a spending group deletes only its spending
 items, never converting them into income. Deleting an item (directly or through its
 parents) clears affected transaction categories, never deleting the transactions.
+
+The unique-item-name migration stops if existing monthly budgets contain
+conflicting names. Before migrating, rename those items in the existing app or
+using a controlled database update. To locate conflicts, run:
+
+```sql
+SELECT monthly_budget_id,
+  lower(btrim(name, E' \t\n\r\f' || chr(11) || U&'\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')) AS normalized_name,
+  count(*)
+FROM budget_items GROUP BY monthly_budget_id, normalized_name HAVING count(*) > 1;
+```
 
 ## Validation
 
@@ -324,8 +345,7 @@ Never point it at application data.
 The budgeting API supports list/create/delete, name and planned amount editing,
 previous-month copying, implicit Income and spending groups, budget detail with aggregated actuals, cursor pagination,
 and transaction categorization. Remaining and left-to-budget calculations
-belong to the frontend. No categorization UI,
-split categorization, renaming, reordering, or deletion UI is included.
+belong to the frontend. Split categorization and reordering are not included.
 
 Password recovery, email verification/delivery, rate limiting, OAuth, roles, and
 account management UI are not implemented. Better Auth's rate limiter is

@@ -51,6 +51,11 @@ const groupParams = {
   type: "object", required: ["groupId"], properties: { groupId: uuidSchema },
 };
 
+function isDuplicateItemName(error: unknown) {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "23505" &&
+    "constraint" in error && error.constraint === "budget_items_budget_name_unique";
+}
+
 export function registerBudgetRoutes(app: FastifyInstance, pool: Pool, auth: Auth, publicOrigin: string) {
   app.register(async (routes) => {
     configureResourceRoutes(routes, auth, publicOrigin);
@@ -129,7 +134,9 @@ export function registerBudgetRoutes(app: FastifyInstance, pool: Pool, auth: Aut
         response: { 201: { type: "object", required: ["item"], properties: { item: itemSchema } } },
       },
     }, async (request, reply) => {
-      const item = await addIncomeItem(pool, request.userId, request.params.budgetId, { ...request.body, name: request.body.name.trim() });
+      const item = await addIncomeItem(pool, request.userId, request.params.budgetId, { ...request.body, name: request.body.name.trim() })
+        .catch((error: unknown) => { if (isDuplicateItemName(error)) return "duplicate" as const; throw error; });
+      if (item === "duplicate") return reply.code(409).send({ error: "Budget item name already exists in this month" });
       if (!item) return reply.code(404).send({ error: "Monthly budget not found" });
       return reply.code(201).send({ item });
     });
@@ -196,7 +203,8 @@ export function registerBudgetRoutes(app: FastifyInstance, pool: Pool, auth: Aut
     }, async (request, reply) => {
       const item = await addSpendingItem(pool, request.userId, request.params.groupId, {
         ...request.body, name: request.body.name.trim(),
-      });
+      }).catch((error: unknown) => { if (isDuplicateItemName(error)) return "duplicate" as const; throw error; });
+      if (item === "duplicate") return reply.code(409).send({ error: "Budget item name already exists in this month" });
       if (!item) return reply.code(404).send({ error: "Spending group not found" });
       return reply.code(201).send({ item });
     });
@@ -210,7 +218,8 @@ export function registerBudgetRoutes(app: FastifyInstance, pool: Pool, auth: Aut
     }, async (request, reply) => {
       const item = await updateItem(pool, request.userId, request.params.id, {
         ...request.body, ...(request.body.name !== undefined ? { name: request.body.name.trim() } : {}),
-      });
+      }).catch((error: unknown) => { if (isDuplicateItemName(error)) return "duplicate" as const; throw error; });
+      if (item === "duplicate") return reply.code(409).send({ error: "Budget item name already exists in this month" });
       if (!item) return reply.code(404).send({ error: "Budget item not found" });
       return { item };
     });

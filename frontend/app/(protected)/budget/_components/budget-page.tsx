@@ -8,6 +8,7 @@ import { Icon } from "../../../_components/icon";
 import { NameDraft } from "./name-draft";
 import { PlannedAmount } from "./planned-amount";
 import { EditableName, DeleteBudgetResource } from "./budget-controls";
+import { BudgetTransactions } from "./budget-transactions";
 
 export function BudgetPage() {
   const search = useSearchParams();
@@ -91,7 +92,7 @@ function BudgetMonth({ year, month, actualMode, toggle }: { year: number; month:
   }
   const detail = data.detail;
   const left = leftToBudget(detail);
-  return <>
+  return <div className="budget-layout"><div className="budget-plan">
     <section className={`budget-summary ${left < BigInt(0) ? "overplanned" : ""}`} aria-label="Left to budget"><p>Left to budget</p><p className="summary-amount">{usd(left)}</p><p>Planned income minus planned expenses</p></section>
     <Group key={`income-${detail.monthlyBudget.id}`} name="Income" items={detail.incomeGroup.items} income createPath={`/monthly-budgets/${detail.monthlyBudget.id}/income-group/items`} actualMode={actualMode} toggle={toggle} reload={reload} />
     {detail.spendingGroups.map((group) => <Group key={group.id} name={group.name} items={group.items} editPath={`/spending-groups/${group.id}`} createPath={`/spending-groups/${group.id}/items`} actualMode={actualMode} toggle={toggle} reload={reload} />)}
@@ -100,7 +101,7 @@ function BudgetMonth({ year, month, actualMode, toggle }: { year: number; month:
       await request(`/monthly-budgets/${detail.monthlyBudget.id}/spending-groups`, { method: "POST", body: JSON.stringify({ name }) });
       setAddingGroup(false); reload();
     }} cancel={() => setAddingGroup(false)} /> : <button className="add-button" onClick={() => setAddingGroup(true)}><Icon name="plus" />Add spending group</button>}
-  </>;
+  </div><BudgetTransactions budget={detail} revision={refresh} saved={reload} /></div>;
 }
 
 function Group({ name, items, income = false, editPath, createPath, actualMode, toggle, reload }: {

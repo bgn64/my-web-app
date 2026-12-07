@@ -6,6 +6,54 @@ import type { Transaction } from "../src/transactions/queries.js";
 import { addTransactions } from "../src/transactions/queries.js";
 import { setupResourceTests } from "./resources.js";
 
+test("monthly transaction pages filter dates, category and literal description before paging", async (t) => {
+  const { request, accounts } = await setupResourceTests(t);
+  const createBudget = async (year: number, month: number) => {
+    const response = await request({ method: "POST", url: "/api/monthly-budgets", payload: { year, month } });
+    assert.equal(response.statusCode, 201, response.body);
+    return response.json<{ monthlyBudget: { id: string } }>().monthlyBudget.id;
+  };
+  const budget = await createBudget(2026, 12);
+  const other = await createBudget(2027, 1);
+  const last = await createBudget(9999, 12);
+  const itemResponse = await request({ method: "POST", url: `/api/monthly-budgets/${other}/income-group/items`, payload: { name: "Other month", amount: "0.00" } });
+  const item = itemResponse.json<{ item: { id: string } }>().item.id;
+  const create = async (date: string, description: string, assigned = false) => {
+    const response = await request({ method: "POST", url: "/api/transactions", payload: { date, description, type: "credit", amount: "1.00" } });
+    assert.equal(response.statusCode, 201, response.body);
+    const transaction = response.json<{ transaction: Transaction }>().transaction;
+    if (assigned) assert.equal((await request({ method: "PATCH", url: `/api/transactions/${transaction.id}`, payload: { budgetItemId: item } })).statusCode, 200);
+    return transaction.id;
+  };
+  const first = await create("2026-12-01", "Sale 50%_off");
+  const second = await create("2026-12-01", "sale 50%_OFF");
+  await create("2026-12-02", "Sale 50xxoff");
+  const assigned = await create("2026-12-31", "Sale 50%_off", true);
+  await create("2027-01-01", "Sale 50%_off");
+  const terminal = await create("9999-12-31", "Terminal");
+  const url = `/api/monthly-budgets/${budget}/transactions?status=uncategorized&limit=1&search=${encodeURIComponent("50%_off")}`;
+  const page1 = await request({ method: "GET", url });
+  assert.equal(page1.statusCode, 200, page1.body);
+  const body1 = page1.json<{ transactions: { id: string; budgetItemName: string | null }[]; nextCursor: string }>();
+  assert.equal(body1.transactions.length, 1);
+  assert.equal(body1.transactions[0].budgetItemName, null);
+  assert.ok(body1.nextCursor);
+  const page2 = (await request({ method: "GET", url: `${url}&cursor=${body1.nextCursor}` })).json<{ transactions: { id: string }[]; nextCursor: string | null }>();
+  assert.deepEqual(new Set([body1.transactions[0].id, page2.transactions[0].id]), new Set([first, second]));
+  assert.equal(page2.nextCursor, null);
+  const categorized = await request({ method: "GET", url: `/api/monthly-budgets/${budget}/transactions?status=categorized` });
+  assert.deepEqual(categorized.json<{ transactions: { id: string; budgetItemName: string }[] }>().transactions.map((entry) => [entry.id, entry.budgetItemName]), [[assigned, "Other month"]]);
+  assert.equal((await request({ method: "PATCH", url: `/api/transactions/${assigned}`, payload: { budgetItemId: null } })).statusCode, 200);
+  assert.deepEqual((await request({ method: "GET", url: `/api/monthly-budgets/${budget}/transactions?status=categorized` })).json().transactions, []);
+  const lastPage = await request({ method: "GET", url: `/api/monthly-budgets/${last}/transactions?status=uncategorized` });
+  assert.deepEqual(lastPage.json<{ transactions: { id: string }[] }>().transactions.map((entry) => entry.id), [terminal]);
+  assert.equal((await request({ method: "GET", url }, accounts[1].cookie)).statusCode, 404);
+  assert.equal((await request({ method: "GET", url }, "")).statusCode, 401);
+  for (const query of ["", "?status=invalid", "?status=categorized&limit=101", "?status=categorized&cursor=bad"]) {
+    assert.equal((await request({ method: "GET", url: `/api/monthly-budgets/${budget}/transactions${query}` })).statusCode, 400, query);
+  }
+});
+
 test("cursor transaction pages preserve legacy lists and filter all-date budget assignments", async (t) => {
   const { request, accounts } = await setupResourceTests(t);
   const budgetResponse = await request({ method: "POST", url: "/api/monthly-budgets", payload: { year: 2026, month: 12 } });

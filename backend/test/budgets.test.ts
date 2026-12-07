@@ -8,6 +8,32 @@ import { budgetDetail, copyBudget, type MonthlyBudget, type SpendingGroup, type 
 import { setupResourceTests } from "./resources.js";
 import { createTestPool } from "./database.js";
 
+test("item names are unique within each budget across roles and concurrent writes", async (t) => {
+  const { request } = await setupResourceTests(t);
+  const budget = async (month: number) => {
+    const response = await request({ method: "POST", url: "/api/monthly-budgets", payload: { year: 2026, month } });
+    return response.json<{ monthlyBudget: MonthlyBudget }>().monthlyBudget;
+  };
+  const first = await budget(1);
+  const second = await budget(2);
+  const groupResponse = await request({ method: "POST", url: `/api/monthly-budgets/${first.id}/spending-groups`, payload: { name: "Group" } });
+  const group = groupResponse.json<{ spendingGroup: SpendingGroup }>().spendingGroup;
+  const incomePath = `/api/monthly-budgets/${first.id}/income-group/items`;
+  const spendingPath = `/api/spending-groups/${group.id}/items`;
+  const add = (url: string, name: string) => request({ method: "POST", url, payload: { name, amount: "0.00" } });
+  const original = await add(incomePath, " Rent ");
+  assert.equal(original.statusCode, 201, original.body);
+  const id = original.json<{ item: BudgetItem }>().item.id;
+  assert.equal((await add(spendingPath, " rEnT ")).statusCode, 409);
+  assert.equal((await add(`/api/monthly-budgets/${second.id}/income-group/items`, "rent")).statusCode, 201);
+  assert.equal((await request({ method: "PATCH", url: `/api/budget-items/${id}`, payload: { name: " RENT " } })).statusCode, 200);
+  const another = await add(spendingPath, "Other");
+  const anotherId = another.json<{ item: BudgetItem }>().item.id;
+  assert.equal((await request({ method: "PATCH", url: `/api/budget-items/${anotherId}`, payload: { name: "rent" } })).statusCode, 409);
+  const parallel = await Promise.all([add(incomePath, "Parallel"), add(spendingPath, "parallel")]);
+  assert.deepEqual(parallel.map((response) => response.statusCode).sort(), [201, 409]);
+});
+
 test("renaming items and spending groups preserves membership, amounts, and assignments", async (t) => {
   const { request, pool, accounts } = await setupResourceTests(t);
   const budgetResponse = await request({ method: "POST", url: "/api/monthly-budgets", payload: { year: 2026, month: 12 } });
@@ -15,8 +41,8 @@ test("renaming items and spending groups preserves membership, amounts, and assi
   const groupResponse = await request({ method: "POST", url: `/api/monthly-budgets/${budget.id}/spending-groups`, payload: { name: "Housing" } });
   const group = groupResponse.json<{ spendingGroup: SpendingGroup }>().spendingGroup;
   const items: BudgetItem[] = [];
-  for (const url of [`/api/spending-groups/${group.id}/items`, `/api/monthly-budgets/${budget.id}/income-group/items`]) {
-    const response = await request({ method: "POST", url, payload: { name: "Original", amount: "100.00" } });
+  for (const [index, url] of [`/api/spending-groups/${group.id}/items`, `/api/monthly-budgets/${budget.id}/income-group/items`].entries()) {
+    const response = await request({ method: "POST", url, payload: { name: `Original ${index}`, amount: "100.00" } });
     items.push(response.json<{ item: BudgetItem }>().item);
   }
   const transactions: string[] = [];
@@ -100,6 +126,16 @@ test("legacy migration preserves income/spending IDs and assignments and enforce
     await client.query("SAVEPOINT invalid_membership");
     await assert.rejects(client.query("UPDATE budget_items SET monthly_budget_id=$1 WHERE id=$2", [otherBudget, expense]), { code: "23503" });
     await client.query("ROLLBACK TO SAVEPOINT invalid_membership");
+    await client.query("UPDATE budget_items SET name=$1 WHERE id=$2", [" salary\u00a0", secondIncome]);
+    const uniqueSql = (await readFile(new URL("../migrations/1796700000000_unique-budget-item-names.sql", import.meta.url), "utf8")).split("-- Down Migration")[0];
+    await client.query("SAVEPOINT duplicate_names");
+    await assert.rejects(client.query(uniqueSql), /Duplicate budget item names exist/);
+    await client.query("ROLLBACK TO SAVEPOINT duplicate_names");
+    await client.query("UPDATE budget_items SET name='Second salary' WHERE id=$1", [secondIncome]);
+    await client.query(uniqueSql);
+    await client.query("SAVEPOINT duplicate_after_migration");
+    await assert.rejects(client.query("UPDATE budget_items SET name=' SALARY ' WHERE id=$1", [secondIncome]), { code: "23505" });
+    await client.query("ROLLBACK TO SAVEPOINT duplicate_after_migration");
     await client.query("DELETE FROM spending_groups WHERE id=$1", [mixed]);
     assert.equal((await client.query("SELECT id FROM budget_items WHERE id=$1", [expense])).rowCount, 0);
     assert.equal((await client.query("SELECT id FROM budget_items WHERE id=$1", [income])).rowCount, 1);
@@ -381,7 +417,7 @@ test("monthly budget hierarchy", async (t) => {
     assert.equal(max.statusCode, 201, max.body);
     assert.equal(max.json<{ item: BudgetItem }>().item.amount, "9999999999.99");
     const duplicateName = await createItem(group.id);
-    assert.equal(duplicateName.statusCode, 201, duplicateName.body);
+    assert.equal(duplicateName.statusCode, 409, duplicateName.body);
     const duplicateGroup = await createGroup(budget.id);
     assert.equal(duplicateGroup.statusCode, 201, duplicateGroup.body);
     const groups = (await request({ method: "GET", url: `/api/monthly-budgets/${budget.id}/spending-groups` })).json<{ spendingGroups: SpendingGroup[] }>().spendingGroups;
@@ -562,7 +598,9 @@ test("monthly budget hierarchy", async (t) => {
     assert.equal(transaction.statusCode, 201);
     const siblingResponse = await createGroup(budget.id, "Sibling");
     const sibling = siblingResponse.json<{ spendingGroup: SpendingGroup }>().spendingGroup;
-    const siblingItemResponse = await createItem(sibling.id);
+    const siblingItemResponse = await request({ method: "POST", url: `/api/spending-groups/${sibling.id}/items`,
+      payload: { name: "Sibling item", amount: "0.00" } });
+    assert.equal(siblingItemResponse.statusCode, 201, siblingItemResponse.body);
     const siblingItem = siblingItemResponse.json<{ item: BudgetItem }>().item;
     const deletedItem = await request({ method: "DELETE", url: `/api/budget-items/${item.id}` });
     assert.equal(deletedItem.statusCode, 204);

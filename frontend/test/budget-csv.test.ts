@@ -3,6 +3,39 @@ import test from "node:test";
 import { request, type BudgetDetail, type BudgetItemDetail } from "../app/_lib/api";
 import { cents, leftToBudget, normalizeAmount, shiftMonth, usd } from "../app/_lib/money";
 import { MAX_IMPORT_BYTES, normalizeDate, parseCsv, prepareImport, serializeImport, suggestedMapping, type Mapping } from "../app/_lib/csv";
+import { initialCategoryIndex, matchCategory, matchingCategoryGroups, resolveCategory } from "../app/(protected)/budget/_components/category-match";
+
+test("category matching filters suggestions and identifies unique exact names", () => {
+  const items = [{ name: "Rent" }, { name: "Car rental" }, { name: "Salary" }];
+  assert.deepEqual(matchCategory(items, " RENT "), { suggestions: items.slice(0, 2), exact: [items[0]] });
+  assert.deepEqual(matchCategory(items, "missing"), { suggestions: [], exact: [] });
+  assert.equal(matchCategory([{ name: "Rent" }, { name: "rent" }], "RENT").exact.length, 2);
+  assert.equal(initialCategoryIndex(items, ""), 0);
+  assert.equal(initialCategoryIndex(items, "rent"), 0);
+  assert.equal(initialCategoryIndex(items, "missing"), -1);
+});
+
+test("category suggestions retain group order and omit groups without matches", () => {
+  const groups = [
+    { name: "Income", items: [{ name: "Salary" }, { name: "Rental income" }] },
+    { name: "Housing", items: [{ name: "Rent" }, { name: "Utilities" }] },
+    { name: "Empty", items: [] },
+  ];
+  assert.deepEqual(matchingCategoryGroups(groups, "rent"), [
+    { name: "Income", items: [groups[0].items[1]] },
+    { name: "Housing", items: [groups[1].items[0]] },
+  ]);
+  assert.deepEqual(matchingCategoryGroups(groups, "missing"), []);
+});
+
+test("category editing preserves assignments for empty and invalid input", () => {
+  assert.deepEqual(resolveCategory("", [], "rent", "Rent", undefined), { kind: "invalid" });
+  assert.deepEqual(resolveCategory("", [], null, null, undefined), { kind: "unchanged" });
+  assert.deepEqual(resolveCategory("missing", [], "rent", "Rent", undefined), { kind: "invalid" });
+  assert.deepEqual(resolveCategory("rent", [{ id: "rent" }], null, null, undefined), { kind: "assignment", budgetItemId: "rent" });
+  assert.deepEqual(resolveCategory("ren", [], null, null, "rent"), { kind: "assignment", budgetItemId: "rent" });
+  assert.deepEqual(resolveCategory("Rent", [], "other-month", "Rent", undefined), { kind: "unchanged" });
+});
 
 test("deletion omits a body content type and accepts an empty 204 response", async (t) => {
   t.mock.method(globalThis, "fetch", async (_input: string | URL | Request, options?: RequestInit) => {

@@ -8,6 +8,7 @@ import {
   categorizeTransaction,
   listTransactions,
   removeTransaction,
+  monthlyTransactionPage,
   type TransactionInput,
   transactionPage, type TransactionPosition,
 } from "./queries.js";
@@ -52,6 +53,14 @@ const transactionInputSchema = {
   properties,
 };
 
+function parseCursor(cursor: string): TransactionPosition | null {
+  const decoded = Buffer.from(cursor, "base64url").toString("utf8");
+  const parts = decoded.split("|");
+  if (Buffer.from(decoded).toString("base64url") !== cursor || parts.length !== 2 ||
+    !isCalendarDate(parts[0]) || !new RegExp(uuidSchema.pattern).test(parts[1])) return null;
+  return { date: parts[0], id: parts[1] };
+}
+
 export function registerTransactionRoutes(
   app: FastifyInstance,
   pool: Pool,
@@ -90,18 +99,42 @@ export function registerTransactionRoutes(
       }
       let position: TransactionPosition | undefined;
       if (cursor) {
-        const decoded = Buffer.from(cursor, "base64url").toString("utf8");
-        const parts = decoded.split("|");
-        if (Buffer.from(decoded).toString("base64url") !== cursor || parts.length !== 2 ||
-          !isCalendarDate(parts[0]) || !new RegExp(uuidSchema.pattern).test(parts[1])) {
-          return reply.code(400).send({ error: "Invalid transaction cursor" });
-        }
-        position = { date: parts[0], id: parts[1] };
+        const parsed = parseCursor(cursor);
+        if (!parsed) return reply.code(400).send({ error: "Invalid transaction cursor" });
+        position = parsed;
       }
       const page = await transactionPage(pool, request.userId, Number(limit ?? 50), position, budgetId);
       if (!page) return reply.code(404).send({ error: "Monthly budget not found" });
       return page;
     });
+
+    routes.get<{ Params: { budgetId: string }; Querystring: { limit?: string; cursor?: string; status: "categorized" | "uncategorized"; search?: string } }>(
+      "/api/monthly-budgets/:budgetId/transactions", {
+        schema: {
+          params: { type: "object", required: ["budgetId"], properties: { budgetId: uuidSchema } },
+          querystring: { type: "object", additionalProperties: false, required: ["status"], properties: {
+            limit: { type: "string", pattern: "^(100|[1-9][0-9]?)$" },
+            cursor: { type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" },
+            status: { type: "string", enum: ["categorized", "uncategorized"] },
+            search: { type: "string", maxLength: 500 },
+          } },
+          response: { 200: { type: "object", required: ["transactions", "nextCursor"], properties: {
+            transactions: { type: "array", items: { ...transactionSchema,
+              required: [...transactionSchema.required, "budgetItemName"],
+              properties: { ...transactionSchema.properties, budgetItemName: { type: ["string", "null"] } } } },
+            nextCursor: { type: ["string", "null"] },
+          } } },
+        },
+      }, async (request, reply) => {
+        const { limit, cursor, status, search } = request.query;
+        const position = cursor ? parseCursor(cursor) : undefined;
+        if (position === null) return reply.code(400).send({ error: "Invalid transaction cursor" });
+        const page = await monthlyTransactionPage(pool, request.userId, request.params.budgetId,
+          Number(limit ?? 50), status, search ?? "", position);
+        if (!page) return reply.code(404).send({ error: "Monthly budget not found" });
+        return page;
+      },
+    );
 
     routes.post<{ Body: TransactionInput }>("/api/transactions", {
       schema: {
