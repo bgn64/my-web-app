@@ -2,14 +2,19 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { authClient } from "../_lib/auth-client";
+import { Icon } from "./icon";
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const registering = mode === "register";
   const router = useRouter();
+  const { data: session, isPending, error: sessionError, refetch } = authClient.useSession();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (session && !sessionError) router.replace("/budget");
+  }, [session, sessionError, router]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -33,7 +38,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         setError(result.error.message || "Authentication failed. Please try again.");
         return;
       }
-      router.replace("/");
+      router.replace("/budget");
     } catch (error) {
       console.error("Authentication request failed:", error);
       setError("Unable to reach the authentication service. Please try again.");
@@ -42,10 +47,14 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     }
   }
 
-  const inputClass = "rounded-md border border-zinc-400 bg-transparent px-3 py-2";
+  const inputClass = "auth-input";
+
+  if (sessionError) return <main className="session-screen"><p role="alert">Unable to load your session.</p><button onClick={() => void refetch()}>Retry</button></main>;
+  if (isPending || session) return <main className="session-screen" role="status">Checking your session...</main>;
 
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-6 px-6 py-12">
+    <main className="auth-screen"><div className="auth-card">
+      <div className="auth-brand"><Icon name="logo" /><span>A little clarity for your money.</span></div>
       <h1 className="text-2xl font-semibold">{registering ? "Create account" : "Log in"}</h1>
       <form onSubmit={submit} aria-busy={pending} className="flex flex-col gap-4">
         <fieldset disabled={pending} className="flex flex-col gap-4 disabled:opacity-60">
@@ -88,7 +97,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             />
           </label>
           {registering && <p className="text-sm">Use 8-128 characters for your password.</p>}
-          <button className="rounded-md bg-foreground px-4 py-2 text-background" type="submit">
+          <button className="primary" type="submit">
             {pending ? "Please wait..." : registering ? "Create account" : "Log in"}
           </button>
         </fieldset>
@@ -100,6 +109,6 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           {registering ? "Log in" : "Create account"}
         </Link>
       </p>
-    </main>
+    </div></main>
   );
 }

@@ -9,6 +9,7 @@ import {
   listTransactions,
   removeTransaction,
   type TransactionInput,
+  transactionPage, type TransactionPosition,
 } from "./queries.js";
 
 function isCalendarDate(value: string) {
@@ -61,19 +62,46 @@ export function registerTransactionRoutes(
     const validator = configureResourceRoutes(routes, auth, publicOrigin);
     validator.addFormat("calendar-date", isCalendarDate);
 
-    routes.get("/api/transactions", {
+    routes.get<{ Querystring: { limit?: string; cursor?: string; budgetId?: string } }>("/api/transactions", {
       schema: {
+        querystring: {
+          type: "object", additionalProperties: false,
+          properties: {
+            limit: { type: "string", pattern: "^(100|[1-9][0-9]?)$" },
+            cursor: { type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" },
+            budgetId: uuidSchema,
+          },
+        },
         response: {
           200: {
             type: "object",
             required: ["transactions"],
-            properties: { transactions: { type: "array", items: transactionSchema } },
+            properties: {
+              transactions: { type: "array", items: transactionSchema },
+              nextCursor: { type: ["string", "null"] },
+            },
           },
         },
       },
-    }, async (request) => ({
-      transactions: await listTransactions(pool, request.userId),
-    }));
+    }, async (request, reply) => {
+      const { limit, cursor, budgetId } = request.query;
+      if (limit === undefined && cursor === undefined && budgetId === undefined) {
+        return { transactions: await listTransactions(pool, request.userId) };
+      }
+      let position: TransactionPosition | undefined;
+      if (cursor) {
+        const decoded = Buffer.from(cursor, "base64url").toString("utf8");
+        const parts = decoded.split("|");
+        if (Buffer.from(decoded).toString("base64url") !== cursor || parts.length !== 2 ||
+          !isCalendarDate(parts[0]) || !new RegExp(uuidSchema.pattern).test(parts[1])) {
+          return reply.code(400).send({ error: "Invalid transaction cursor" });
+        }
+        position = { date: parts[0], id: parts[1] };
+      }
+      const page = await transactionPage(pool, request.userId, Number(limit ?? 50), position, budgetId);
+      if (!page) return reply.code(404).send({ error: "Monthly budget not found" });
+      return page;
+    });
 
     routes.post<{ Body: TransactionInput }>("/api/transactions", {
       schema: {

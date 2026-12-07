@@ -24,6 +24,32 @@ export async function listTransactions(pool: Pool, userId: string) {
   return result.rows;
 }
 
+export interface TransactionPosition { date: string; id: string }
+
+export async function transactionPage(
+  pool: Pool, userId: string, limit: number, position?: TransactionPosition, budgetId?: string,
+) {
+  if (budgetId && !(await pool.query(
+    "SELECT id FROM monthly_budgets WHERE id = $1 AND user_id = $2", [budgetId, userId],
+  )).rowCount) return null;
+  const result = await pool.query<Transaction>(
+    `SELECT ${projection} FROM transactions
+     WHERE user_id = $1
+       AND ($2::date IS NULL OR date < $2 OR (date = $2 AND id > $3::uuid))
+       AND ($4::uuid IS NULL OR budget_item_id IN (
+         SELECT i.id FROM budget_items i JOIN monthly_budgets b ON i.monthly_budget_id = b.id
+         WHERE b.id = $4 AND b.user_id = $1
+       ))
+     ORDER BY transactions.date DESC, id ASC LIMIT $5`,
+    [userId, position?.date ?? null, position?.id ?? null, budgetId ?? null, limit + 1],
+  );
+  const transactions = result.rows.slice(0, limit);
+  const last = transactions[transactions.length - 1];
+  const nextCursor = result.rows.length > limit && last
+    ? Buffer.from(`${last.date}|${last.id}`).toString("base64url") : null;
+  return { transactions, nextCursor };
+}
+
 export async function addTransaction(pool: Pool, userId: string, input: TransactionInput) {
   const result = await pool.query<Transaction>(
     `INSERT INTO transactions (id, user_id, date, description, type, amount)
@@ -71,8 +97,7 @@ export async function categorizeTransaction(pool: Pool, userId: string, id: stri
   const result = await pool.query<Transaction>(
     `WITH category AS MATERIALIZED (
        SELECT i.id FROM budget_items i
-       JOIN budget_item_groups g ON i.group_id = g.id
-       JOIN monthly_budgets b ON g.monthly_budget_id = b.id
+       JOIN monthly_budgets b ON i.monthly_budget_id = b.id
        WHERE i.id = $3 AND b.user_id = $2 FOR KEY SHARE OF i
      )
      UPDATE transactions SET budget_item_id = $3

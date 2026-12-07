@@ -6,6 +6,41 @@ import type { Transaction } from "../src/transactions/queries.js";
 import { addTransactions } from "../src/transactions/queries.js";
 import { setupResourceTests } from "./resources.js";
 
+test("cursor transaction pages preserve legacy lists and filter all-date budget assignments", async (t) => {
+  const { request, accounts } = await setupResourceTests(t);
+  const budgetResponse = await request({ method: "POST", url: "/api/monthly-budgets", payload: { year: 2026, month: 12 } });
+  const budgetId = budgetResponse.json<{ monthlyBudget: { id: string } }>().monthlyBudget.id;
+  const groupResponse = await request({ method: "POST", url: `/api/monthly-budgets/${budgetId}/spending-groups`, payload: { name: "Group" } });
+  const groupId = groupResponse.json<{ spendingGroup: { id: string } }>().spendingGroup.id;
+  const itemResponse = await request({ method: "POST", url: `/api/monthly-budgets/${budgetId}/income-group/items`, payload: { name: "Income", amount: "0.00" } });
+  const itemId = itemResponse.json<{ item: { id: string } }>().item.id;
+  assert.equal((await request({ method: "POST", url: `/api/spending-groups/${groupId}/items`, payload: { name: "Unused spending", amount: "0.00" } })).statusCode, 201);
+  for (const [index, date] of ["2026-12-01", "2026-12-01", "2020-01-01", "2030-01-01"].entries()) {
+    const created = await request({ method: "POST", url: "/api/transactions", payload: { date, description: "", type: index % 2 ? "debit" : "credit", amount: "1.00" } });
+    if (index !== 0) await request({ method: "PATCH", url: `/api/transactions/${created.json<{ transaction: Transaction }>().transaction.id}`, payload: { budgetItemId: itemId } });
+  }
+  const legacy = await request({ method: "GET", url: "/api/transactions" });
+  assert.deepEqual(Object.keys(legacy.json()), ["transactions"]);
+  const expected = legacy.json<{ transactions: Transaction[] }>().transactions;
+  const collected: Transaction[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await request({ method: "GET", url: `/api/transactions?limit=2${cursor ? `&cursor=${cursor}` : ""}` });
+    assert.equal(page.statusCode, 200, page.body);
+    const body = page.json<{ transactions: Transaction[]; nextCursor: string | null }>();
+    collected.push(...body.transactions); cursor = body.nextCursor;
+  } while (cursor);
+  assert.deepEqual(collected, expected);
+  const filtered = await request({ method: "GET", url: `/api/transactions?budgetId=${budgetId}&limit=50` });
+  assert.deepEqual(filtered.json(), { transactions: expected.filter((entry) => entry.budgetItemId === itemId), nextCursor: null });
+  assert.equal((await request({ method: "GET", url: `/api/transactions?budgetId=${budgetId}` }, accounts[1].cookie)).statusCode, 404);
+  assert.deepEqual((await request({ method: "GET", url: "/api/transactions?limit=50" }, accounts[1].cookie)).json(), { transactions: [], nextCursor: null });
+  for (const query of ["limit=0", "limit=101", "limit=abc", "cursor=abc", "budgetId=bad", `cursor=${Buffer.from("2026-02-30|bad").toString("base64url")}`]) {
+    assert.equal((await request({ method: "GET", url: `/api/transactions?${query}` })).statusCode, 400, query);
+  }
+  assert.equal((await request({ method: "GET", url: "/api/transactions?cursor=bad" }, "")).statusCode, 401);
+});
+
 test("user-owned budget transactions", async (t) => {
   const { app, pool, origin, accounts, request: resourceRequest } = await setupResourceTests(t);
   const request = (cookie: string, options: InjectOptions) => resourceRequest(options, cookie);
@@ -26,11 +61,11 @@ test("user-owned budget transactions", async (t) => {
     const budget = await request(cookie, { method: "POST", url: "/api/monthly-budgets", payload: { year: 2027, month } });
     assert.equal(budget.statusCode, 201, budget.body);
     const budgetId = budget.json<{ monthlyBudget: { id: string } }>().monthlyBudget.id;
-    const group = await request(cookie, { method: "POST", url: `/api/monthly-budgets/${budgetId}/groups`, payload: { name: "Category" } });
+    const group = await request(cookie, { method: "POST", url: `/api/monthly-budgets/${budgetId}/spending-groups`, payload: { name: "Category" } });
     assert.equal(group.statusCode, 201, group.body);
-    const groupId = group.json<{ group: { id: string } }>().group.id;
-    const item = await request(cookie, { method: "POST", url: `/api/budget-item-groups/${groupId}/items`,
-      payload: { name: "Salary", type: "credit", amount: "0.00" } });
+    const groupId = group.json<{ spendingGroup: { id: string } }>().spendingGroup.id;
+    const item = await request(cookie, { method: "POST", url: `/api/spending-groups/${groupId}/items`,
+      payload: { name: "Salary", amount: "0.00" } });
     assert.equal(item.statusCode, 201, item.body);
     return { budgetId, groupId, itemId: item.json<{ item: { id: string } }>().item.id };
   };
@@ -225,10 +260,10 @@ test("user-owned budget transactions", async (t) => {
   });
 
   await t.test("item and ancestor deletion uncategorizes rather than deleting transactions", async () => {
-    for (const [month, resource] of [[4, "budget-items"], [5, "budget-item-groups"], [6, "monthly-budgets"]] as const) {
+    for (const [month, resource] of [[4, "budget-items"], [5, "spending-groups"], [6, "monthly-budgets"]] as const) {
       const target = await category(month);
       assert.equal((await categorize(owned.id, target.itemId)).statusCode, 200);
-      const id = resource === "budget-items" ? target.itemId : resource === "budget-item-groups" ? target.groupId : target.budgetId;
+      const id = resource === "budget-items" ? target.itemId : resource === "spending-groups" ? target.groupId : target.budgetId;
       const response = await request(first.cookie, { method: "DELETE", url: `/api/${resource}/${id}` });
       assert.equal(response.statusCode, 204, response.body);
       assert.deepEqual((await list()).json<{ transactions: Transaction[] }>().transactions.find((value) => value.id === owned.id), owned);
