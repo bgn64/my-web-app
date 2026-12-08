@@ -2,14 +2,11 @@
 
 import { useMemo, useRef, useState } from "react";
 import { ApiError, errorMessage, request, type Transaction } from "../../../_lib/api";
-import { parseCsv, prepareImport, serializeImport, suggestedMapping, type DateFormat, type Mapping, type ParsedCsv } from "../../../_lib/csv";
+import { parseCsv, prepareImport, serializeImport, type ParsedCsv } from "../../../_lib/csv";
 import { cents, usd } from "../../../_lib/money";
 
 export function CsvImport({ imported }: { imported: () => void }) {
-  const [text, setText] = useState<string | null>(null);
   const [csv, setCsv] = useState<ParsedCsv | null>(null);
-  const [mapping, setMapping] = useState<Mapping | null>(null);
-  const [delimiter, setDelimiter] = useState("");
   const [fileName, setFileName] = useState("");
   const [reading, setReading] = useState(false);
   const [pending, setPending] = useState(false);
@@ -19,18 +16,17 @@ export function CsvImport({ imported }: { imported: () => void }) {
   const [checked, setChecked] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
-  const prepared = useMemo(() => csv && mapping ? prepareImport(csv, mapping) : null, [csv, mapping]);
+  const prepared = useMemo(() => csv ? prepareImport(csv) : null, [csv]);
 
   async function select(file?: File) {
     const current = ++generation.current;
-    setText(null); setCsv(null); setMapping(null); setError(null); setSuccess(null); setUncertain(false); setChecked(false);
+    setCsv(null); setError(null); setSuccess(null); setUncertain(false); setChecked(false);
     if (!file) { setFileName(""); return; }
     setReading(true); setFileName(file.name);
     try {
       const contents = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
       if (current !== generation.current) return;
-      const parsed = parseCsv(contents, delimiter);
-      setText(contents); setCsv(parsed); setMapping(suggestedMapping(parsed.headers));
+      setCsv(parseCsv(contents));
     } catch (error) {
       if (current === generation.current) setError(`Unable to read UTF-8 CSV: ${errorMessage(error)}`);
     } finally {
@@ -38,13 +34,6 @@ export function CsvImport({ imported }: { imported: () => void }) {
     }
   }
 
-  function changeDelimiter(value: string) {
-    setDelimiter(value);
-    if (text !== null) {
-      const parsed = parseCsv(text, value);
-      setCsv(parsed); setMapping(suggestedMapping(parsed.headers));
-    }
-  }
   async function upload() {
     if (pending || !prepared || prepared.errors.length || (uncertain && !checked)) return;
     setPending(true); setError(null);
@@ -52,7 +41,7 @@ export function CsvImport({ imported }: { imported: () => void }) {
       const result = await request<{ transactions: Transaction[] }>("/transactions/bulk", { method: "POST", body: serializeImport(prepared.transactions) });
       const skipped = prepared.skippedRecords.length;
       setSuccess(`Imported ${result.transactions.length} transactions.${skipped ? ` Skipped ${skipped} record${skipped === 1 ? "" : "s"} with issues.` : ""}`);
-      setText(null); setCsv(null); setMapping(null); setUncertain(false); setChecked(false);
+      setCsv(null); setUncertain(false); setChecked(false);
       if (input.current) input.current.value = "";
       imported();
     } catch (error) {
@@ -67,29 +56,15 @@ export function CsvImport({ imported }: { imported: () => void }) {
       setPending(false);
     }
   }
-  function column(label: string, key: "date" | "description" | "amount" | "debit" | "credit") {
-    if (!mapping || !csv) return null;
-    return <label>{label}<select value={mapping[key]} disabled={pending} onChange={(event) => setMapping({ ...mapping, [key]: Number(event.target.value) })}>
-      <option value={-1}>Select column</option>{csv.headers.map((header, index) => <option key={index} value={index}>{index + 1}: {header || "(unnamed)"}</option>)}
-    </select></label>;
-  }
   const creditTotal = prepared?.transactions.filter((row) => row.type === "credit").reduce((sum, row) => sum + cents(row.amount), BigInt(0)) ?? BigInt(0);
   const debitTotal = prepared?.transactions.filter((row) => row.type === "debit").reduce((sum, row) => sum + cents(row.amount), BigInt(0)) ?? BigInt(0);
 
   return <section className="panel">
-    <div className="panel-heading"><h2>Import transactions</h2><p className="muted">Choose a header CSV, map its columns, then review before importing. Up to 1,000 rows and a 1 MiB request.</p></div>
-    <label className="flex flex-col gap-2">CSV file<input ref={input} type="file" accept=".csv,text/csv,text/tab-separated-values" disabled={pending || reading} onChange={(event) => void select(event.target.files?.[0])} /></label>
+    <div className="panel-heading"><h2>Import transactions</h2><p className="muted">Choose a CSV with Date, No., Description, Debit, and Credit columns, then review before importing. Up to 1,000 rows and a 1 MiB request.</p></div>
+    <label className="flex flex-col gap-2">CSV file<input ref={input} type="file" accept=".csv,text/csv" disabled={pending || reading} onChange={(event) => void select(event.target.files?.[0])} /></label>
     {reading && <p role="status" className="mt-4">Reading CSV...</p>}
-    {csv && mapping && <fieldset disabled={pending}>
+    {csv && <fieldset disabled={pending}>
       <p className="muted mt-4">{fileName}</p>
-      <div className="mapping-grid">
-        <label>Delimiter<select value={delimiter} onChange={(event) => changeDelimiter(event.target.value)}><option value="">Auto detect</option><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option></select></label>
-        <label>Date format<select value={mapping.dateFormat} onChange={(event) => setMapping({ ...mapping, dateFormat: event.target.value as DateFormat })}><option value="iso">YYYY-MM-DD</option><option value="mdy">MM/DD/YYYY</option><option value="dmy">DD/MM/YYYY</option></select></label>
-        {column("Date", "date")}{column("Description", "description")}
-        <label>Amount layout<select value={mapping.mode} onChange={(event) => setMapping({ ...mapping, mode: event.target.value === "separate" ? "separate" : "signed" })}><option value="signed">One signed amount column</option><option value="separate">Separate debit / credit columns</option></select></label>
-        {mapping.mode === "signed" ? <>{column("Amount", "amount")}<label>Sign convention<select value={mapping.reverse ? "reverse" : "normal"} onChange={(event) => setMapping({ ...mapping, reverse: event.target.value === "reverse" })}><option value="normal">Positive = income; negative = expense</option><option value="reverse">Positive = expense; negative = income</option></select></label></> : <>{column("Debit (expense)", "debit")}{column("Credit (income)", "credit")}</>}
-      </div>
-      {mapping.mode === "separate" && <p className="muted">Each record needs exactly one nonzero debit or credit. The other side can be blank or zero.</p>}
       {prepared && <>
         {prepared.errors.length > 0 && <div role="alert" className="error"><p>Resolve {prepared.errors.length} issue{prepared.errors.length === 1 ? "" : "s"} before importing:</p><ul className="validation-errors">{prepared.errors.map((issue, index) => <li key={index}>{issue}</li>)}</ul></div>}
         {prepared.skippedRecords.length > 0 && <div role="status" className="notice"><p>{prepared.skippedRecords.length} record{prepared.skippedRecords.length === 1 ? "" : "s"} with issues will be skipped:</p><ul className="validation-errors">{prepared.skippedRecords.map((row) => <li key={row.record}>Record {row.record}: {row.errors.join("; ")}</li>)}</ul></div>}

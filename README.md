@@ -72,13 +72,13 @@ expenses net debits against credits, and income nets credits against debits.
 Remaining is planned minus that net actual. Uncategorized imports do not affect
 item actuals, and categorization UI is not included in this pass.
 
-On Transactions, select a UTF-8 header CSV and map its date, description, and
-amount columns. Choose an explicit date format and either a signed amount
-(with reversible sign convention) or separate debit/credit columns. Separate
-columns require exactly one nonzero positive amount per record. Review the
+On Transactions, select a comma-separated UTF-8 CSV with the exact headers
+`Date,No.,Description,Debit,Credit` in that order. Dates use MM/DD/YYYY; `No.`
+is ignored. Each record requires exactly one nonzero debit or credit amount.
+A negative amount reverses its transaction type. Review the
 preview before Import. Records with parsing or validation issues are skipped,
 with their record numbers and reasons shown; only valid records are submitted.
-Header/mapping issues, exceeded limits, or no valid records still block import.
+Unsupported headers, exceeded limits, or no valid records still block import.
 Each import submits valid records as one atomic batch, with the existing
 1,000-record CSV and 1 MiB serialized request limits.
 **Reimporting creates duplicates.** If a request's outcome is uncertain, check
