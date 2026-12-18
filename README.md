@@ -80,37 +80,22 @@ preview before Import. Records with parsing or validation issues are skipped,
 with their record numbers and reasons shown; only valid records are submitted.
 Unsupported headers, exceeded limits, or no valid records still block import.
 Each import submits valid records as one atomic batch, with the existing
-1,000-record CSV and 1 MiB serialized request limits.
-**Reimporting creates duplicates.** If a request's outcome is uncertain, check
-the history before retrying. The history displays 50 rows at a time with Load more.
+1,000-record CSV and 1 MiB serialized request limits. Previously imported CSV
+rows are skipped as duplicates; identical rows within one file are kept. The
+server hashes normalized fields and the row's occurrence number within the
+file, so a valid identical purchase arriving alone in a later export may be
+skipped. Import history records each successful import's file, time, submitted,
+new, duplicate, and skipped counts, and valid transaction date range. If a
+request's outcome is uncertain, check the transaction and import histories
+before retrying. Transaction history displays 50 rows at a time with Load more.
 
-The root environment example selects `compose.yaml` and `compose.dev.yaml`
-through `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR`. The development override
-publishes frontend port 3000 and database port 5432 on localhost only. The base
-configuration publishes no ports; deployments need their own ingress or override.
-Explicit `-f` arguments override `COMPOSE_FILE`.
+The Compose configuration publishes frontend port 3000 and database port 5432
+on localhost only. If your existing root `.env` contains `COMPOSE_FILE` or
+`COMPOSE_PATH_SEPARATOR` entries from the previous configuration, remove them.
 
 Compose waits for PostgreSQL, runs migrations, then starts the apps. A failed
 migration blocks backend startup; inspect `docker compose logs migrate backend`.
 These images do not provide development hot reload.
-
-The implicit Income/spending-group migration is a coordinated breaking update:
-old `/groups` and `/budget-item-groups/*` routes are removed, and budget items
-replace `type`/`groupId` with `monthlyBudgetId`/nullable `spendingGroupId`.
-Existing credit items move to Income; IDs, assignments, and empty groups survive.
-The migration is forward-only; exact downgrade requires a pre-migration backup.
-For an existing local deployment, build first, then stop old application services
-while migrating and recreate both applications:
-
-```powershell
-docker compose build backend migrate frontend
-docker compose stop frontend backend
-docker compose run --rm migrate
-docker compose up -d --force-recreate backend frontend
-```
-
-Stop if a build or migration fails; do not start old binaries against the new
-schema. The database service and volume remain intact.
 
 `docker compose down` retains the database volume. Removing that volume destroys
 all stored data. Changing `POSTGRES_PASSWORD` in `.env` does not change the
@@ -121,13 +106,13 @@ password of an already-initialized database.
 Complete the root configuration, then start only PostgreSQL:
 
 ```powershell
-docker compose -f compose.yaml -f compose.dev.yaml up -d database
+docker compose up -d database
 ```
 
 Copy [backend/.env.example](./backend/.env.example) to `backend/.env`.
 Set `PGPASSWORD`, `BETTER_AUTH_SECRET`, and `BETTER_AUTH_URL` to match the root
 configuration. Exported environment variables take precedence.
-If port 5432 is unavailable, change the Compose override and backend `PGPORT`.
+If port 5432 is unavailable, change the Compose configuration and backend `PGPORT`.
 
 In one terminal, from the repository root:
 
@@ -179,6 +164,16 @@ docker compose run --rm migrate
 
 ## REST API
 
+For development, sign in through the app as usual, then open
+<http://localhost:3000/api/docs> on the same origin. Swagger UI lists the app
+endpoints, and **Try it out** sends real requests using your existing session
+cookie, so writes can change development data. The OpenAPI JSON is at
+`/api/docs/json`; it does not include Better Auth's own endpoints.
+
+The Compose configuration enables Swagger UI. For host development, set
+`ENABLE_SWAGGER_UI=true` in `backend/.env` and restart the backend. It is off by
+default.
+
 Browser requests use relative URLs such as `fetch("/api/me")`. Next.js proxies
 them to the backend so session cookies remain same-origin. Server-side calls to
 `BACKEND_URL` must explicitly forward the incoming session cookie. Never expose
@@ -228,13 +223,17 @@ replace the category, or `{"budgetItemId":null}` to clear it. PATCH returns
 `200 {"transaction":{...}}`; both resources must be owned by the signed-in user.
 Categories may span months; either transaction type may be assigned to either item role.
 
-`POST /api/transactions/bulk` accepts `{"transactions":[...]}` with 1-1,000
-ordinary transaction POST bodies (subject to the API's 1 MiB request limit).
-It creates the entire batch or none, returning `201 {"transactions":[...]}`
-in input order, initially uncategorized. Invalid batches return `400` with
-`errors` containing the first validation error's `index` (zero-based, or `null`
-for batch-level errors), `path`, and `message`. Repeating an import creates
-duplicates; CSV parsing belongs to the frontend.
+`POST /api/transactions/imports` accepts `fileName`, `skippedCount`, and
+1-1,000 ordinary transaction POST bodies as `transactions` (subject to the
+API's 1 MiB request limit). It returns `201 {"import":{...},"transactions":[...]}`
+with only newly inserted transactions in input order, initially uncategorized,
+and records the import summary even when every row is a duplicate. The server
+computes private deduplication fingerprints; CSV parsing belongs to the
+frontend. Invalid imports return `400` with `errors` containing the first
+validation error's `index` (zero-based, or `null` for request-level errors),
+`path`, and `message`. `GET /api/transactions/imports?limit=50` returns
+`{"imports":[...],"nextCursor":"opaque-value-or-null"}` newest first, using
+the same cursor pagination pattern as transaction history.
 
 `GET /api/transactions?limit=50` returns
 `{"transactions":[...],"nextCursor":"opaque-value-or-null"}` (the terminal
@@ -304,17 +303,6 @@ missing/foreign sources `404`, and existing target periods `409`.
 groups, and spending items; deleting a spending group deletes only its spending
 items, never converting them into income. Deleting an item (directly or through its
 parents) clears affected transaction categories, never deleting the transactions.
-
-The unique-item-name migration stops if existing monthly budgets contain
-conflicting names. Before migrating, rename those items in the existing app or
-using a controlled database update. To locate conflicts, run:
-
-```sql
-SELECT monthly_budget_id,
-  lower(btrim(name, E' \t\n\r\f' || chr(11) || U&'\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')) AS normalized_name,
-  count(*)
-FROM budget_items GROUP BY monthly_budget_id, normalized_name HAVING count(*) > 1;
-```
 
 ## Validation
 

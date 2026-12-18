@@ -3,8 +3,118 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
 import type { Transaction } from "../src/transactions/queries.js";
-import { addTransactions } from "../src/transactions/queries.js";
+import { importCsvTransactions, type CsvImportSummary } from "../src/transactions/imports.js";
 import { setupResourceTests } from "./resources.js";
+
+test("CSV imports deduplicate fingerprints and record import history", async (t) => {
+  const { request, pool, accounts } = await setupResourceTests(t);
+  const [first, second] = accounts;
+  const payload = (fileName: string, transactions: { date: string; description: string; type: "credit" | "debit"; amount: string }[], skippedCount = 0) => ({
+    fileName, skippedCount, transactions,
+  });
+  const importCsv = (fileName: string, transactions: Parameters<typeof payload>[1], cookie = first.cookie, skippedCount = 0) =>
+    request({ method: "POST", url: "/api/transactions/imports", payload: payload(fileName, transactions, skippedCount) }, cookie);
+  const history = (cookie = first.cookie, query = "") =>
+    request({ method: "GET", url: `/api/transactions/imports${query}` }, cookie);
+  const listed = (cookie = first.cookie) =>
+    request({ method: "GET", url: "/api/transactions" }, cookie).then((response) => response.json<{ transactions: Transaction[] }>().transactions);
+  const summary = (body: { import: CsvImportSummary }) => ({ ...body.import, id: "", importedAt: "" });
+  const coffee = { date: "2026-12-05", description: "Coffee", type: "debit" as const, amount: "4.00" };
+
+  const original = await importCsv("daily.csv", [
+    coffee,
+    { ...coffee },
+    { date: "2026-12-01", description: "Paycheck", type: "credit", amount: "100.00" },
+  ], first.cookie, 3);
+  assert.equal(original.statusCode, 201, original.body);
+  const originalBody = original.json<{ import: CsvImportSummary; transactions: Transaction[] }>();
+  assert.deepEqual(summary(originalBody), {
+    id: "", importedAt: "", fileName: "daily.csv", totalCount: 3, newCount: 3, duplicateCount: 0, skippedCount: 3,
+    earliestDate: "2026-12-01", latestDate: "2026-12-05",
+  });
+  assert.equal(originalBody.transactions.length, 3);
+  assert.equal(originalBody.transactions.filter((row) => row.description === "Coffee").length, 2);
+  assert.ok(!original.body.includes("import_fingerprint"));
+  assert.deepEqual(originalBody.transactions.map((row) => row.description), ["Coffee", "Coffee", "Paycheck"]);
+
+  const replay = await importCsv("daily.csv", [coffee, { ...coffee }, {
+    date: "2026-12-01", description: "Paycheck", type: "credit", amount: "100.00",
+  }]);
+  assert.equal(replay.statusCode, 201, replay.body);
+  const replayBody = replay.json<{ import: CsvImportSummary; transactions: Transaction[] }>();
+  assert.deepEqual(replayBody.transactions, []);
+  assert.deepEqual(summary(replayBody), {
+    id: "", importedAt: "", fileName: "daily.csv", totalCount: 3, newCount: 0, duplicateCount: 3, skippedCount: 0,
+    earliestDate: "2026-12-01", latestDate: "2026-12-05",
+  });
+
+  const laterCopy = await importCsv("later.csv", [coffee]);
+  assert.equal(laterCopy.statusCode, 201, laterCopy.body);
+  assert.deepEqual(laterCopy.json<{ import: CsvImportSummary; transactions: Transaction[] }>().transactions, []);
+  assert.equal(laterCopy.json<{ import: CsvImportSummary }>().import.duplicateCount, 1);
+
+  const normalized = await importCsv("normalized.csv", [{ ...coffee, description: "  COFFEE  " }]);
+  assert.equal(normalized.statusCode, 201, normalized.body);
+  assert.deepEqual(normalized.json<{ transactions: Transaction[] }>().transactions, []);
+  assert.equal((await importCsv("different-amount.csv", [{ ...coffee, amount: "4.01" }])).json<{ transactions: Transaction[] }>().transactions.length, 1);
+
+  const manual = await request({ method: "POST", url: "/api/transactions", payload: { ...coffee, description: "Manual coffee" } });
+  assert.equal(manual.statusCode, 201, manual.body);
+  const manualAgain = await request({ method: "POST", url: "/api/transactions", payload: { ...coffee, description: "Manual coffee" } });
+  assert.equal(manualAgain.statusCode, 201, manualAgain.body);
+  assert.equal((await listed()).filter((row) => row.description === "Manual coffee").length, 2);
+
+  const other = await importCsv("daily.csv", [coffee], second.cookie);
+  assert.equal(other.statusCode, 201, other.body);
+  assert.equal(other.json<{ import: CsvImportSummary; transactions: Transaction[] }>().import.newCount, 1);
+
+  const all = await listed();
+  const deleted = all.filter((row) => row.description === "Coffee");
+  assert.equal(deleted.length, 3);
+  for (const row of deleted) {
+    assert.equal((await request({ method: "DELETE", url: `/api/transactions/${row.id}` })).statusCode, 204);
+  }
+  const afterDelete = await importCsv("after-delete.csv", [coffee]);
+  assert.equal(afterDelete.json<{ transactions: Transaction[] }>().transactions.length, 1);
+
+  const rawFingerprints = await pool.query<{ user_id: string; import_fingerprint: string | null }>(
+    "SELECT user_id, import_fingerprint FROM transactions WHERE user_id = ANY($1::text[])",
+    [[first.id, second.id]],
+  );
+  assert.equal(rawFingerprints.rows.filter((row) => row.import_fingerprint === null).length, 2);
+  assert.ok(rawFingerprints.rows.filter((row) => row.import_fingerprint !== null).every((row) => /^[0-9a-f]{64}$/.test(row.import_fingerprint ?? "")));
+
+  const page1 = await history(first.cookie, "?limit=2");
+  assert.equal(page1.statusCode, 200, page1.body);
+  const body1 = page1.json<{ imports: CsvImportSummary[]; nextCursor: string | null }>();
+  assert.equal(body1.imports.length, 2);
+  assert.equal(body1.imports[0].fileName, "after-delete.csv");
+  assert.equal(body1.imports[1].fileName, "different-amount.csv");
+  assert.ok(body1.nextCursor);
+  assert.ok(!page1.body.includes("fingerprint"));
+  const collected: CsvImportSummary[] = [...body1.imports];
+  let cursor = body1.nextCursor;
+  while (cursor) {
+    const next = await history(first.cookie, `?limit=2&cursor=${cursor}`);
+    assert.equal(next.statusCode, 200, next.body);
+    const body = next.json<{ imports: CsvImportSummary[]; nextCursor: string | null }>();
+    collected.push(...body.imports);
+    cursor = body.nextCursor;
+  }
+  assert.deepEqual(collected.map((entry) => entry.fileName), [
+    "after-delete.csv", "different-amount.csv", "normalized.csv", "later.csv", "daily.csv", "daily.csv",
+  ]);
+  assert.deepEqual(collected.map((entry) => entry.newCount), [1, 1, 0, 0, 0, 3]);
+  assert.equal(collected[5].skippedCount, 3);
+  for (const entry of collected) assert.ok(!Number.isNaN(Date.parse(entry.importedAt)));
+
+  const otherHistory = await history(second.cookie);
+  assert.deepEqual(otherHistory.json<{ imports: CsvImportSummary[] }>().imports.map((entry) => entry.fileName), ["daily.csv"]);
+  for (const query of ["?limit=0", "?limit=101", "?limit=abc", "?cursor=abc", `?cursor=${Buffer.from("bad|not-a-uuid").toString("base64url")}`]) {
+    assert.equal((await history(first.cookie, query)).statusCode, 400, query);
+  }
+  assert.equal((await request({ method: "POST", url: "/api/transactions/imports", payload: payload("bad.csv", []) })).statusCode, 400);
+});
 
 test("monthly transaction pages filter dates, category and literal description before paging", async (t) => {
   const { request, accounts } = await setupResourceTests(t);
@@ -123,7 +233,8 @@ test("user-owned budget transactions", async (t) => {
     for (const options of [
       { method: "GET", url: "/api/transactions" },
       { method: "POST", url: "/api/transactions", payload: { invalid: true } },
-      { method: "POST", url: "/api/transactions/bulk", payload: {} },
+      { method: "POST", url: "/api/transactions/imports", payload: {} },
+      { method: "GET", url: "/api/transactions/imports" },
       { method: "PATCH", url: "/api/transactions/not-a-uuid", payload: {} },
       { method: "DELETE", url: "/api/transactions/not-a-uuid" },
     ] satisfies InjectOptions[]) {
@@ -154,58 +265,77 @@ test("user-owned budget transactions", async (t) => {
     assert.ok(result.json<{ transactions: Transaction[] }>().transactions.some((value) => value.id === owned.id && value.amount === "125.50"));
   });
 
-  await t.test("bulk creation preserves input order, exact values, ownership, and allows the batch limit", async () => {
+  await t.test("CSV import preserves input order, exact values, ownership, and allows the batch limit", async () => {
     const inputs = [
       { ...valid, date: "9999-12-31", amount: "9999999999.99" },
       { ...valid, date: "0001-01-01", amount: "0.01" },
       { ...valid, date: "0001-01-01", amount: "0.01" },
     ];
-    const response = await request(first.cookie, { method: "POST", url: "/api/transactions/bulk",
-      payload: { transactions: inputs } });
+    const response = await request(first.cookie, { method: "POST", url: "/api/transactions/imports",
+      payload: { fileName: "boundary.csv", skippedCount: 2, transactions: inputs } });
     assert.equal(response.statusCode, 201, response.body);
     assert.equal(response.headers["cache-control"], "no-store");
-    const created = response.json<{ transactions: Transaction[] }>().transactions;
+    const body = response.json<{ import: CsvImportSummary; transactions: Transaction[] }>();
+    const created = body.transactions;
     assert.deepEqual(created, inputs.map((input, index) => ({ id: created[index].id, ...input, budgetItemId: null })));
     assert.equal(new Set(created.map((value) => value.id)).size, inputs.length);
+    assert.deepEqual({ ...body.import, id: "", importedAt: "" }, {
+      id: "", importedAt: "", fileName: "boundary.csv", totalCount: 3, newCount: 3, duplicateCount: 0, skippedCount: 2,
+      earliestDate: "0001-01-01", latestDate: "9999-12-31",
+    });
+    assert.ok(!Number.isNaN(Date.parse(body.import.importedAt)));
+    assert.ok(!response.body.includes("import_fingerprint"));
     const other = (await list(second.cookie)).json<{ transactions: Transaction[] }>().transactions;
     assert.ok(!other.some((value) => created.some((row) => row.id === value.id)));
-    const maximum = await request(first.cookie, { method: "POST", url: "/api/transactions/bulk",
-      payload: { transactions: Array.from({ length: 1000 }, () => valid) } });
+    const maximum = await request(first.cookie, { method: "POST", url: "/api/transactions/imports",
+      payload: { fileName: "maximum.csv", skippedCount: 0, transactions: Array.from({ length: 1000 }, () => valid) } });
     assert.equal(maximum.statusCode, 201, maximum.body);
-    assert.equal(maximum.json<{ transactions: Transaction[] }>().transactions.length, 1000);
+    assert.equal(maximum.json<{ import: CsvImportSummary; transactions: Transaction[] }>().transactions.length, 1000);
   });
 
-  await t.test("invalid bulk requests report row indexes and never partially insert", async () => {
+  await t.test("invalid import requests report row indexes and never partially insert", async () => {
     const before = (await list()).json();
+    const importsBefore = (await request(first.cookie, { method: "GET", url: "/api/transactions/imports" })).json();
     for (const [payload, index] of [
-      [{ transactions: [valid, { ...valid, date: "2026-02-30" }] }, 1],
-      [{ transactions: [valid, { ...valid, amount: "0.00" }] }, 1],
-      [{ transactions: [{ ...valid, budgetItemId: null }] }, 0],
-      [{ transactions: [valid, { ...valid, userId: second.id }] }, 1],
-      [{ transactions: [] }, null],
-      [{ transactions: Array.from({ length: 1001 }, () => valid) }, null],
-      [{ transactions: "invalid" }, null],
+      [{ fileName: "x.csv", skippedCount: 0, transactions: [valid, { ...valid, date: "2026-02-30" }] }, 1],
+      [{ fileName: "x.csv", skippedCount: 0, transactions: [valid, { ...valid, amount: "0.00" }] }, 1],
+      [{ fileName: "x.csv", skippedCount: 0, transactions: [{ ...valid, budgetItemId: null }] }, 0],
+      [{ fileName: "x.csv", skippedCount: 0, transactions: [valid, { ...valid, userId: second.id }] }, 1],
+      [{ fileName: "x.csv", skippedCount: 0, transactions: [] }, null],
+      [{ fileName: "x.csv", skippedCount: 0, transactions: Array.from({ length: 1001 }, () => valid) }, null],
+      [{ fileName: "x.csv", skippedCount: 0, transactions: "invalid" }, null],
       [{}, null],
-      [{ transactions: [valid], extra: true }, null],
+      [{ fileName: "x.csv", skippedCount: 0, transactions: [valid], extra: true }, null],
+      [{ fileName: "x.csv", skippedCount: 0, transactions: [valid], import_fingerprint: "a".repeat(64) }, null],
+      [{ fileName: "", skippedCount: 0, transactions: [valid] }, null],
+      [{ fileName: "   ", skippedCount: 0, transactions: [valid] }, null],
+      [{ fileName: "a".repeat(256), skippedCount: 0, transactions: [valid] }, null],
+      [{ fileName: "x.csv", skippedCount: -1, transactions: [valid] }, null],
+      [{ fileName: "x.csv", skippedCount: 1001, transactions: [valid] }, null],
+      [{ fileName: "x.csv", skippedCount: 1.5, transactions: [valid] }, null],
     ] as const) {
-      const response = await request(first.cookie, { method: "POST", url: "/api/transactions/bulk", payload });
+      const response = await request(first.cookie, { method: "POST", url: "/api/transactions/imports", payload });
       assert.equal(response.statusCode, 400, response.body);
       assert.equal(response.headers["cache-control"], "no-store");
       const data = response.json<{ error: string; errors: { index: number | null; path: string; message: string }[] }>();
-      assert.equal(data.error, "Invalid transaction batch");
+      assert.equal(data.error, "Invalid transaction import");
       assert.equal(data.errors[0].index, index);
       assert.equal(typeof data.errors[0].path, "string");
       assert.equal(typeof data.errors[0].message, "string");
     }
     assert.deepEqual((await list()).json(), before);
-    const oversized = await request(first.cookie, { method: "POST", url: "/api/transactions/bulk",
-      payload: { transactions: [{ ...valid, description: "a".repeat(1024 * 1024) }] } });
+    assert.deepEqual((await request(first.cookie, { method: "GET", url: "/api/transactions/imports" })).json(), importsBefore);
+    const oversized = await request(first.cookie, { method: "POST", url: "/api/transactions/imports",
+      payload: { fileName: "x.csv", skippedCount: 0, transactions: [{ ...valid, description: "a".repeat(1024 * 1024) }] } });
     assert.equal(oversized.statusCode, 413, oversized.body);
     assert.deepEqual((await list()).json(), before);
-    await assert.rejects(addTransactions(pool, first.id, [
-      { ...valid, type: "debit" }, { ...valid, type: "debit", amount: "-1.00" },
-    ]), { code: "23514" });
+    await assert.rejects(importCsvTransactions(pool, first.id, {
+      fileName: "x.csv", skippedCount: 0, transactions: [
+        { ...valid, type: "debit" }, { ...valid, type: "debit", amount: "-1.00" },
+      ],
+    }), { code: "23514" });
     assert.deepEqual((await list()).json(), before);
+    assert.deepEqual((await request(first.cookie, { method: "GET", url: "/api/transactions/imports" })).json(), importsBefore);
   });
 
   await t.test("valid boundary amounts and calendar dates remain exact", async () => {
@@ -385,10 +515,10 @@ test("user-owned budget transactions", async (t) => {
       const patchResponse = await request(first.cookie, {
         method: "PATCH", url: `/api/transactions/${transaction(kept).id}`, payload: { budgetItemId: null }, headers,
       });
-      const bulkResponse = await request(first.cookie, {
-        method: "POST", url: "/api/transactions/bulk", payload: { transactions: [valid] }, headers,
+      const importResponse = await request(first.cookie, {
+        method: "POST", url: "/api/transactions/imports", payload: { fileName: "x.csv", skippedCount: 0, transactions: [valid] }, headers,
       });
-      for (const response of [createResponse, deleteResponse, patchResponse, bulkResponse]) {
+      for (const response of [createResponse, deleteResponse, patchResponse, importResponse]) {
         assert.equal(response.statusCode, 403, response.body);
         assert.deepEqual(response.json(), { error: "Forbidden" });
       }
@@ -397,10 +527,11 @@ test("user-owned budget transactions", async (t) => {
       method: "POST", url: "/api/transactions", payload: valid, headers: { cookie: first.cookie },
     });
     assert.equal(created.statusCode, 201, created.body);
-    const bulk = await app.inject({
-      method: "POST", url: "/api/transactions/bulk", payload: { transactions: [valid] }, headers: { cookie: first.cookie },
+    const imported = await app.inject({
+      method: "POST", url: "/api/transactions/imports",
+      payload: { fileName: "x.csv", skippedCount: 0, transactions: [valid] }, headers: { cookie: first.cookie },
     });
-    assert.equal(bulk.statusCode, 201, bulk.body);
+    assert.equal(imported.statusCode, 201, imported.body);
     const patched = await app.inject({
       method: "PATCH", url: `/api/transactions/${transaction(created).id}`,
       payload: { budgetItemId: null }, headers: { cookie: first.cookie },

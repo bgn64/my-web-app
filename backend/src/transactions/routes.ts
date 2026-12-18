@@ -2,9 +2,9 @@ import type { FastifyInstance, FastifySchemaValidationError } from "fastify";
 import type { Pool } from "pg";
 import type { Auth } from "../auth.js";
 import { configureResourceRoutes, uuidSchema } from "../resource-routes.js";
+import { listCsvImports, importCsvTransactions, type CsvImportPosition } from "./imports.js";
 import {
   addTransaction,
-  addTransactions,
   categorizeTransaction,
   listTransactions,
   removeTransaction,
@@ -60,6 +60,33 @@ function parseCursor(cursor: string): TransactionPosition | null {
     !isCalendarDate(parts[0]) || !new RegExp(uuidSchema.pattern).test(parts[1])) return null;
   return { date: parts[0], id: parts[1] };
 }
+
+function parseImportCursor(cursor: string): CsvImportPosition | null {
+  const decoded = Buffer.from(cursor, "base64url").toString("utf8");
+  const parts = decoded.split("|");
+  const timestamp = parts[0] ?? "";
+  if (Buffer.from(decoded).toString("base64url") !== cursor || parts.length !== 2 ||
+    !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$/.test(timestamp) ||
+    Number.isNaN(Date.parse(timestamp)) || !new RegExp(uuidSchema.pattern).test(parts[1])) return null;
+  return { importedAt: timestamp, id: parts[1] };
+}
+
+const importSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "fileName", "importedAt", "totalCount", "newCount", "duplicateCount", "skippedCount", "earliestDate", "latestDate"],
+  properties: {
+    id: { type: "string" },
+    fileName: { type: "string" },
+    importedAt: { type: "string" },
+    totalCount: { type: "integer" },
+    newCount: { type: "integer" },
+    duplicateCount: { type: "integer" },
+    skippedCount: { type: "integer" },
+    earliestDate: { type: "string" },
+    latestDate: { type: "string" },
+  },
+};
 
 export function registerTransactionRoutes(
   app: FastifyInstance,
@@ -152,22 +179,58 @@ export function registerTransactionRoutes(
       return reply.code(201).send({ transaction });
     });
 
-    routes.post<{ Body: { transactions: TransactionInput[] } }>("/api/transactions/bulk", {
+    routes.get<{ Querystring: { limit?: string; cursor?: string } }>("/api/transactions/imports", {
+      schema: {
+        querystring: {
+          type: "object", additionalProperties: false,
+          properties: {
+            limit: { type: "string", pattern: "^(100|[1-9][0-9]?)$" },
+            cursor: { type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" },
+          },
+        },
+        response: {
+          200: {
+            type: "object",
+            required: ["imports", "nextCursor"],
+            properties: {
+              imports: { type: "array", items: importSchema },
+              nextCursor: { type: ["string", "null"] },
+            },
+          },
+        },
+      },
+    }, async (request, reply) => {
+      const { limit, cursor } = request.query;
+      let position: CsvImportPosition | undefined;
+      if (cursor) {
+        const parsed = parseImportCursor(cursor);
+        if (!parsed) return reply.code(400).send({ error: "Invalid import cursor" });
+        position = parsed;
+      }
+      return listCsvImports(pool, request.userId, Number(limit ?? 50), position);
+    });
+
+    routes.post<{ Body: { fileName: string; skippedCount: number; transactions: TransactionInput[] } }>("/api/transactions/imports", {
       attachValidation: true,
       schema: {
         body: {
           type: "object",
           additionalProperties: false,
-          required: ["transactions"],
+          required: ["fileName", "skippedCount", "transactions"],
           properties: {
+            fileName: { type: "string", pattern: "^\\S(?:[\\s\\S]{0,253}\\S)?$" },
+            skippedCount: { type: "integer", minimum: 0, maximum: 1000 },
             transactions: { type: "array", minItems: 1, maxItems: 1000, items: transactionInputSchema },
           },
         },
         response: {
           201: {
             type: "object",
-            required: ["transactions"],
-            properties: { transactions: { type: "array", items: transactionSchema } },
+            required: ["import", "transactions"],
+            properties: {
+              import: importSchema,
+              transactions: { type: "array", items: transactionSchema },
+            },
           },
         },
       },
@@ -181,10 +244,10 @@ export function registerTransactionRoutes(
             message: error.message,
           };
         });
-        return reply.code(400).send({ error: "Invalid transaction batch", errors });
+        return reply.code(400).send({ error: "Invalid transaction import", errors });
       }
-      const transactions = await addTransactions(pool, request.userId, request.body.transactions);
-      return reply.code(201).send({ transactions });
+      const result = await importCsvTransactions(pool, request.userId, request.body);
+      return reply.code(201).send(result);
     });
 
     routes.patch<{ Params: { id: string }; Body: { budgetItemId: string | null } }>("/api/transactions/:id", {

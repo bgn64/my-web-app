@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { ApiError, errorMessage, request, type Transaction } from "../../../_lib/api";
+import { ApiError, errorMessage, request, type CsvImportSummary, type Transaction } from "../../../_lib/api";
 import { parseCsv, prepareImport, serializeImport, type ParsedCsv } from "../../../_lib/csv";
 import { cents, usd } from "../../../_lib/money";
 
@@ -38,9 +38,11 @@ export function CsvImport({ imported }: { imported: () => void }) {
     if (pending || !prepared || prepared.errors.length || (uncertain && !checked)) return;
     setPending(true); setError(null);
     try {
-      const result = await request<{ transactions: Transaction[] }>("/transactions/bulk", { method: "POST", body: serializeImport(prepared.transactions) });
-      const skipped = prepared.skippedRecords.length;
-      setSuccess(`Imported ${result.transactions.length} transactions.${skipped ? ` Skipped ${skipped} record${skipped === 1 ? "" : "s"} with issues.` : ""}`);
+      const result = await request<{ import: CsvImportSummary; transactions: Transaction[] }>("/transactions/imports", {
+        method: "POST", body: serializeImport(fileName, prepared.skippedRecords.length, prepared.transactions),
+      });
+      const { newCount, duplicateCount, skippedCount } = result.import;
+      setSuccess(`Imported ${newCount} new transactions. Skipped ${duplicateCount} duplicate${duplicateCount === 1 ? "" : "s"}.${skippedCount ? ` Skipped ${skippedCount} record${skippedCount === 1 ? "" : "s"} with issues.` : ""}`);
       setCsv(null); setUncertain(false); setChecked(false);
       if (input.current) input.current.value = "";
       imported();
@@ -50,7 +52,7 @@ export function CsvImport({ imported }: { imported: () => void }) {
         setError(indexed.length ? `${error.message}: ${indexed.join("; ")}` : error.message);
       } else {
         setUncertain(true); setChecked(false);
-        setError(`Import outcome is uncertain: ${errorMessage(error)} Check the transaction list before retrying; the server may have saved the batch.`);
+        setError(`Import outcome is uncertain: ${errorMessage(error)} Check the transaction and import lists before retrying; the server may have saved the batch.`);
       }
     } finally {
       setPending(false);
@@ -70,10 +72,10 @@ export function CsvImport({ imported }: { imported: () => void }) {
         {prepared.skippedRecords.length > 0 && <div role="status" className="notice"><p>{prepared.skippedRecords.length} record{prepared.skippedRecords.length === 1 ? "" : "s"} with issues will be skipped:</p><ul className="validation-errors">{prepared.skippedRecords.map((row) => <li key={row.record}>Record {row.record}: {row.errors.join("; ")}</li>)}</ul></div>}
         <p className="muted mb-3">{prepared.transactions.length} valid transactions | Income {usd(creditTotal)} | Expenses {usd(debitTotal)}</p>
         {prepared.transactions.length > 0 && <div className="table-scroll"><table className="transaction-table"><caption className="text-left muted mb-2">Preview: first {Math.min(5, prepared.transactions.length)} normalized transactions</caption><thead><tr><th>Record</th><th>Date</th><th>Description</th><th>Type</th><th className="amount">Amount</th></tr></thead><tbody>{prepared.transactions.slice(0, 5).map((row, index) => <tr key={prepared.records[index]}><td>{prepared.records[index]}</td><td>{row.date}</td><td>{row.description}</td><td>{row.type}</td><td className="amount">{usd(cents(row.amount))}</td></tr>)}</tbody></table></div>}
-        <div className="import-actions"><button className="primary" disabled={pending || prepared.errors.length > 0 || (uncertain && !checked)} onClick={() => void upload()}>{pending ? "Importing..." : `Import ${prepared.transactions.length} transactions`}</button><p className="muted">Reimporting a file creates duplicates. Valid records are imported together; records with issues are skipped.</p></div>
+        <div className="import-actions"><button className="primary" disabled={pending || prepared.errors.length > 0 || (uncertain && !checked)} onClick={() => void upload()}>{pending ? "Importing..." : `Import ${prepared.transactions.length} transactions`}</button><p className="muted">Previously imported CSV rows are skipped as duplicates. Identical rows within one file are both kept. Valid records are imported together; records with issues are skipped.</p></div>
       </>}
     </fieldset>}
-    {uncertain && <div className="notice mt-4"><label className="flex gap-2 items-start"><input type="checkbox" checked={checked} onChange={(event) => setChecked(event.target.checked)} disabled={pending} />I checked the transaction list and want to retry this import.</label><button className="mt-2" disabled={pending} onClick={imported}>Refresh transaction list</button></div>}
+    {uncertain && <div className="notice mt-4"><label className="flex gap-2 items-start"><input type="checkbox" checked={checked} onChange={(event) => setChecked(event.target.checked)} disabled={pending} />I checked the transaction and import lists and want to retry this import.</label><button className="mt-2" disabled={pending} onClick={imported}>Refresh transaction list</button></div>}
     {error && <p role="alert" className="error mt-4">{error}</p>}
     {success && <p role="status" className="mt-4">{success}</p>}
   </section>;

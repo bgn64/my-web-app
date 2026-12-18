@@ -33,6 +33,7 @@ export function registerAuthRoutes(app: FastifyInstance, auth: Auth) {
   app.route({
     method: ["GET", "POST"],
     url: "/api/auth/*",
+    schema: { hide: true },
     async handler(request, reply) {
       const response = await auth.handler(
         new Request(new URL(request.url, auth.options.baseURL), {

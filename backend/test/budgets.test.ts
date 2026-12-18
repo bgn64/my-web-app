@@ -87,61 +87,40 @@ test("renaming items and spending groups preserves membership, amounts, and assi
   }
 });
 
-test("legacy migration preserves income/spending IDs and assignments and enforces same-budget membership", async () => {
+test("initial migration enforces budget membership and deletion behavior", async () => {
   const pool = createTestPool();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const schema = `income_migration_${randomUUID().replaceAll("-", "")}`;
+    const schema = `initial_migration_${randomUUID().replaceAll("-", "")}`;
     await client.query(`CREATE SCHEMA ${schema}`);
     await client.query(`SET LOCAL search_path TO ${schema}`);
     await client.query('CREATE TABLE "user" (id TEXT PRIMARY KEY)');
-    for (const name of ["1796446242411_create-transactions", "1796497268801_create-budget-hierarchy", "1796530050163_categorize-transactions"]) {
-      const sql = await readFile(new URL(`../migrations/${name}.sql`, import.meta.url), "utf8");
-      await client.query(sql.split("-- Down Migration")[0]);
-    }
-    const [budget, otherBudget, mixed, incomeOnly, empty, expense, income, secondIncome, transaction] = Array.from({ length: 9 }, () => randomUUID());
+    const sql = await readFile(new URL("../migrations/1796700000000_initial.sql", import.meta.url), "utf8");
+    await client.query(sql.split("-- Down Migration")[0]);
+    const [budget, otherBudget, group, expense, income, transaction] = Array.from({ length: 6 }, () => randomUUID());
     await client.query(`INSERT INTO "user" VALUES ('owner'), ('other')`);
     await client.query("INSERT INTO monthly_budgets (id,user_id,year,month) VALUES ($1,'owner',2026,12),($2,'other',2026,12)", [budget, otherBudget]);
-    await client.query("INSERT INTO budget_item_groups (id,monthly_budget_id,name) VALUES ($1,$4,'Mixed'),($2,$4,'Mixed'),($3,$4,'Empty')", [mixed, incomeOnly, empty, budget]);
-    await client.query(`INSERT INTO budget_items (id,group_id,name,type,amount)
-      VALUES ($1,$4,'Rent','debit',123.45),($2,$4,'Salary','credit',2000.00),($3,$5,'Salary','credit',0.00)`,
-    [expense, income, secondIncome, mixed, incomeOnly]);
+    await client.query("INSERT INTO spending_groups (id,monthly_budget_id,name) VALUES ($1,$2,'Mixed')", [group, budget]);
+    await client.query(`INSERT INTO budget_items (id,monthly_budget_id,spending_group_id,name,amount)
+      VALUES ($1,$3,$4,'Rent',123.45),($2,$3,NULL,'Salary',2000.00)`,
+    [expense, income, budget, group]);
     await client.query(`INSERT INTO transactions (id,user_id,date,description,type,amount,budget_item_id)
       VALUES ($1,'owner','2020-01-01','Retain','debit',1.23,$2)`, [transaction, income]);
-    const sql = await readFile(new URL("../migrations/1796615314515_implicit-income-spending-groups.sql", import.meta.url), "utf8");
-    await client.query(sql.split("-- Down Migration")[0]);
-    await client.query("SAVEPOINT downgrade");
-    await assert.rejects(client.query(sql.split("-- Down Migration")[1]), /forward-only/);
-    await client.query("ROLLBACK TO SAVEPOINT downgrade");
-    assert.equal((await client.query("SELECT id FROM spending_groups")).rowCount, 3);
-    const items = await client.query<{ id: string; monthly_budget_id: string; spending_group_id: string | null; amount: string }>("SELECT id, monthly_budget_id, spending_group_id, amount::text FROM budget_items ORDER BY id");
-    assert.deepEqual(new Set(items.rows.map((item) => item.id)), new Set([expense, income, secondIncome]));
-    assert.ok(items.rows.every((item) => item.monthly_budget_id === budget));
-    assert.equal(items.rows.find((item) => item.id === expense)?.spending_group_id, mixed);
-    assert.equal(items.rows.find((item) => item.id === income)?.spending_group_id, null);
-    assert.equal(items.rows.find((item) => item.id === income)?.amount, "2000.00");
-    assert.equal(items.rows.find((item) => item.id === secondIncome)?.amount, "0.00");
-    assert.equal((await client.query("SELECT budget_item_id FROM transactions WHERE id=$1", [transaction])).rows[0].budget_item_id, income);
     await client.query("SAVEPOINT invalid_membership");
     await assert.rejects(client.query("UPDATE budget_items SET monthly_budget_id=$1 WHERE id=$2", [otherBudget, expense]), { code: "23503" });
     await client.query("ROLLBACK TO SAVEPOINT invalid_membership");
-    await client.query("UPDATE budget_items SET name=$1 WHERE id=$2", [" salary\u00a0", secondIncome]);
-    const uniqueSql = (await readFile(new URL("../migrations/1796700000000_unique-budget-item-names.sql", import.meta.url), "utf8")).split("-- Down Migration")[0];
     await client.query("SAVEPOINT duplicate_names");
-    await assert.rejects(client.query(uniqueSql), /Duplicate budget item names exist/);
+    await assert.rejects(client.query("UPDATE budget_items SET name=$1 WHERE id=$2", [" salary\u00a0", expense]), { code: "23505" });
     await client.query("ROLLBACK TO SAVEPOINT duplicate_names");
-    await client.query("UPDATE budget_items SET name='Second salary' WHERE id=$1", [secondIncome]);
-    await client.query(uniqueSql);
-    await client.query("SAVEPOINT duplicate_after_migration");
-    await assert.rejects(client.query("UPDATE budget_items SET name=' SALARY ' WHERE id=$1", [secondIncome]), { code: "23505" });
-    await client.query("ROLLBACK TO SAVEPOINT duplicate_after_migration");
-    await client.query("DELETE FROM spending_groups WHERE id=$1", [mixed]);
+    await client.query("DELETE FROM spending_groups WHERE id=$1", [group]);
     assert.equal((await client.query("SELECT id FROM budget_items WHERE id=$1", [expense])).rowCount, 0);
     assert.equal((await client.query("SELECT id FROM budget_items WHERE id=$1", [income])).rowCount, 1);
     await client.query("DELETE FROM monthly_budgets WHERE id=$1", [budget]);
     assert.equal((await client.query("SELECT id FROM budget_items")).rowCount, 0);
     assert.equal((await client.query("SELECT budget_item_id FROM transactions WHERE id=$1", [transaction])).rows[0].budget_item_id, null);
+    await client.query(sql.split("-- Down Migration")[1]);
+    assert.equal((await client.query("SELECT to_regclass('transactions') AS name")).rows[0].name, null);
   } finally {
     await client.query("ROLLBACK");
     client.release();
@@ -279,7 +258,8 @@ test("frontend budget contracts provide actuals, persistent edits, and atomic pr
       { budgetItemId: items[3].id, type: "debit", amount: "9999999999.99", date: "2030-01-01" },
       { budgetItemId: items[3].id, type: "credit", amount: "0.01", date: "2028-01-01" },
     ];
-    const batch = await request({ method: "POST", url: "/api/transactions/bulk", payload: {
+    const batch = await request({ method: "POST", url: "/api/transactions/imports", payload: {
+      fileName: "budget.csv", skippedCount: 0,
       transactions: assignments.map(({ type, amount, date }) => ({ type, amount, date, description: "" })),
     } });
     assert.equal(batch.statusCode, 201, batch.body);
@@ -583,7 +563,7 @@ test("monthly budget hierarchy", async (t) => {
     }));
     const before = await snapshot();
     const history = await pool.query<{ name: string }>("SELECT name FROM app_migrations ORDER BY id");
-    assert.equal(history.rows.filter((row) => row.name === "1796446242411_create-transactions").length, 1);
+    assert.equal(history.rows.filter((row) => row.name === "1796700000000_initial").length, 1);
     const client = await pool.connect();
     try { assert.equal((await migrateApp(client)).length, 0); } finally { client.release(); }
     assert.deepEqual(await snapshot(), before);

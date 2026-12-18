@@ -40,6 +40,7 @@ export function loadConfig() {
   return {
     secret,
     publicOrigin: url.origin,
+    enableSwaggerUi: process.env.ENABLE_SWAGGER_UI === "true",
     database: {
       host: required("PGHOST"),
       port: pgPort,

@@ -4,13 +4,16 @@ import { useEffect, useState } from "react";
 import { errorMessage, getTransactionPage, type Transaction } from "../../../_lib/api";
 import { cents, usd } from "../../../_lib/money";
 import { CsvImport } from "./csv-import";
+import { CsvImportHistory } from "./csv-import-history";
 
 export function TransactionsPage() {
   const [revision, setRevision] = useState(0);
   return <>
     <header className="page-header"><div><h1>Transactions</h1><p className="muted">Bring your history together.</p></div></header>
-    <CsvImport imported={() => setRevision((value) => value + 1)} />
-    <TransactionList key={revision} />
+    <div className="transactions-layout"><div className="transactions-main">
+      <CsvImport imported={() => setRevision((value) => value + 1)} />
+      <TransactionList key={revision} />
+    </div><CsvImportHistory revision={revision} /></div>
   </>;
 }
 

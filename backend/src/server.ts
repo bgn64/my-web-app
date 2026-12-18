@@ -6,13 +6,13 @@ import { createPool } from "./db.js";
 import { registerTransactionRoutes } from "./transactions/routes.js";
 import { registerBudgetRoutes } from "./budgets/routes.js";
 
-const app = buildApp();
+let app: ReturnType<typeof buildApp> | undefined;
 
 async function shutdown() {
   try {
-    await app.close();
+    await app?.close();
   } catch (error) {
-    app.log.error(error);
+    app?.log.error(error);
     process.exitCode = 1;
   }
 }
@@ -22,15 +22,18 @@ process.once("SIGTERM", shutdown);
 
 try {
   const config = loadConfig();
+  app = buildApp(config);
   const pool = createPool(config.database);
   app.addHook("onClose", async () => {
     await pool.end();
   });
   await pool.query("SELECT 1");
   const auth = createAuth(pool, config);
-  registerAuthRoutes(app, auth);
-  registerTransactionRoutes(app, pool, auth, config.publicOrigin);
-  registerBudgetRoutes(app, pool, auth, config.publicOrigin);
+  app.register(async (routes) => {
+    registerAuthRoutes(routes, auth);
+    registerTransactionRoutes(routes, pool, auth, config.publicOrigin);
+    registerBudgetRoutes(routes, pool, auth, config.publicOrigin);
+  });
 
   const port = Number(process.env.PORT ?? "8080");
 
@@ -40,7 +43,11 @@ try {
 
   await app.listen({ port, host: "0.0.0.0" });
 } catch (error) {
-  app.log.error(error);
+  if (app) {
+    app.log.error(error);
+  } else {
+    console.error(error);
+  }
   await shutdown();
   process.exitCode = 1;
 }

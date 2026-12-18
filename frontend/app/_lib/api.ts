@@ -22,6 +22,12 @@ export interface Transaction extends TransactionInput {
 export interface TransactionPage { readonly transactions: readonly Transaction[]; readonly nextCursor: string | null }
 export interface MonthlyTransaction extends Transaction { readonly budgetItemName: string | null }
 export interface MonthlyTransactionPage { readonly transactions: readonly MonthlyTransaction[]; readonly nextCursor: string | null }
+export interface CsvImportSummary {
+  readonly id: string; readonly fileName: string; readonly importedAt: string;
+  readonly totalCount: number; readonly newCount: number; readonly duplicateCount: number; readonly skippedCount: number;
+  readonly earliestDate: string; readonly latestDate: string;
+}
+export interface CsvImportPage { readonly imports: readonly CsvImportSummary[]; readonly nextCursor: string | null }
 export interface BatchError { readonly index: number | null; readonly path: string; readonly message: string }
 
 export class ApiError extends Error {
@@ -73,6 +79,12 @@ export function getTransactionPage(cursor?: string, budgetId?: string, signal?: 
   if (cursor) query.set("cursor", cursor);
   if (budgetId) query.set("budgetId", budgetId);
   return request<TransactionPage>(`/transactions?${query}`, { signal });
+}
+
+export function getCsvImportPage(cursor?: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ limit: "50" });
+  if (cursor) query.set("cursor", cursor);
+  return request<CsvImportPage>(`/transactions/imports?${query}`, { signal });
 }
 
 export function getMonthlyTransactionPage(budgetId: string, status: "categorized" | "uncategorized", search: string, cursor?: string, signal?: AbortSignal) {

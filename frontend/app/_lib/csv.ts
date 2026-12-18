@@ -57,8 +57,8 @@ export function normalizeDate(value: string) {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-export function serializeImport(transactions: readonly TransactionInput[]) {
-  return JSON.stringify({ transactions });
+export function serializeImport(fileName: string, skippedCount: number, transactions: readonly TransactionInput[]) {
+  return JSON.stringify({ fileName, skippedCount, transactions });
 }
 
 export function prepareImport(csv: ParsedCsv): PreparedImport {
@@ -87,7 +87,7 @@ export function prepareImport(csv: ParsedCsv): PreparedImport {
       }
     }
   }
-  const bytes = new TextEncoder().encode(serializeImport(transactions)).byteLength;
+  const bytes = new TextEncoder().encode(serializeImport("import.csv", skippedRecords.length, transactions)).byteLength;
   if (transactions.length === 0 && errors.length === 0) errors.push("There are no valid transactions to import.");
   if (transactions.length > 1000) errors.push("Import cannot exceed 1,000 transactions.");
   if (bytes > MAX_IMPORT_BYTES) errors.push("Serialized import exceeds the API's 1 MiB limit. Reduce the file before importing.");

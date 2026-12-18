@@ -130,10 +130,12 @@ test("CSV skips invalid amounts, dates, column counts, and parser errors", () =>
   assert.deepEqual(prepared.records, [2, 3]);
   assert.deepEqual(prepared.skippedRecords.map((row) => row.record), [4, 5, 6, 7, 8, 9]);
   assert.deepEqual(prepared.skippedRecords[3].errors, ["Enter a US decimal amount with at most two decimal places."]);
-  assert.deepEqual(JSON.parse(serializeImport(prepared.transactions)), { transactions: [
-    { date: "2026-12-01", description: "First", type: "debit", amount: "1.00" },
-    { date: "2026-12-02", description: "Income", type: "credit", amount: "4.00" },
-  ] });
+  assert.deepEqual(JSON.parse(serializeImport("bank.csv", prepared.skippedRecords.length, prepared.transactions)), {
+    fileName: "bank.csv", skippedCount: 6, transactions: [
+      { date: "2026-12-01", description: "First", type: "debit", amount: "1.00" },
+      { date: "2026-12-02", description: "Income", type: "credit", amount: "4.00" },
+    ],
+  });
 });
 
 test("the entire import enforces 1,000 records and exact UTF-8 request byte limits", () => {
@@ -142,7 +144,7 @@ test("the entire import enforces 1,000 records and exact UTF-8 request byte limi
   assert.ok(prepareImport(source(1001)).errors.some((error) => error.includes("1,000")));
   const baseline = parseCsv(`${csvHeader}\n12/01/2026,,,1,`);
   const empty = prepareImport(baseline);
-  const overhead = new TextEncoder().encode(serializeImport(empty.transactions)).byteLength;
+  const overhead = new TextEncoder().encode(serializeImport("import.csv", 0, empty.transactions)).byteLength;
   const sized = (length: number) => ({ ...baseline, rows: [{ record: 2, cells: ["12/01/2026", "", "a".repeat(length), "1", ""], errors: [] }] });
   const boundary = prepareImport(sized(MAX_IMPORT_BYTES - overhead));
   assert.equal(boundary.bytes, MAX_IMPORT_BYTES);
