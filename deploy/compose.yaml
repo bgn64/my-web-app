@@ -1,0 +1,70 @@
+# Sample production Compose file for a home server. Copy this file and
+# deploy/.env.example (as .env) into the same directory on the server, set the
+# values in .env, then run:
+#   docker compose pull
+#   docker compose up -d
+# Publish images first from the repo root with deploy.publish.yaml (see README).
+
+services:
+  frontend:
+    image: ${IMAGE_REGISTRY:?Set IMAGE_REGISTRY in the server .env}/my-web-app/frontend:${IMAGE_TAG:?Set IMAGE_TAG in the server .env to a published version}
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
+    environment:
+      BACKEND_URL: http://backend:8080
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  backend:
+    image: ${IMAGE_REGISTRY:?Set IMAGE_REGISTRY in the server .env}/my-web-app/backend:${IMAGE_TAG:?Set IMAGE_TAG in the server .env to a published version}
+    restart: unless-stopped
+    environment: &backend-environment
+      PGHOST: database
+      PGPORT: "5432"
+      PGDATABASE: webapp
+      PGUSER: webapp
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the server .env}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in the server .env}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?Set BETTER_AUTH_URL to the public HTTPS origin in the server .env}
+      ENABLE_SWAGGER_UI: ${ENABLE_SWAGGER_UI:-false}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(e => { console.error(e); process.exit(1); })"
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  migrate:
+    image: ${IMAGE_REGISTRY:?Set IMAGE_REGISTRY in the server .env}/my-web-app/migrate:${IMAGE_TAG:?Set IMAGE_TAG in the server .env to a published version}
+    environment: *backend-environment
+    depends_on:
+      database:
+        condition: service_healthy
+
+  database:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: webapp
+      POSTGRES_USER: webapp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the server .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U webapp -d webapp"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  postgres-data:

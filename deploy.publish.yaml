@@ -1,0 +1,21 @@
+# Publish helper: includes the root compose.yaml and tags the app images for a
+# registry. Use only for publishing images, never to run the stack.
+#
+# Set IMAGE_REGISTRY and IMAGE_TAG in the root .env (see .env.example), plus
+# the base app variables required by compose.yaml. Then from the repo root:
+#   docker compose -f deploy.publish.yaml build
+#   docker compose -f deploy.publish.yaml push
+#
+# Optionally also publish a latest tag for each image by tagging and pushing
+# <registry>/my-web-app/<service>:latest from <registry>/my-web-app/<service>:<IMAGE_TAG>.
+
+include:
+  - compose.yaml
+
+services:
+  frontend:
+    image: ${IMAGE_REGISTRY:?Set IMAGE_REGISTRY in the root .env}/my-web-app/frontend:${IMAGE_TAG:?Set IMAGE_TAG in the root .env}
+  backend:
+    image: ${IMAGE_REGISTRY:?Set IMAGE_REGISTRY in the root .env}/my-web-app/backend:${IMAGE_TAG:?Set IMAGE_TAG in the root .env}
+  migrate:
+    image: ${IMAGE_REGISTRY:?Set IMAGE_REGISTRY in the root .env}/my-web-app/migrate:${IMAGE_TAG:?Set IMAGE_TAG in the root .env}

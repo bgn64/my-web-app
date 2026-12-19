@@ -18,7 +18,13 @@ remain in `app/_lib`.
 ## Configuration
 
 Copy [.env.example](./.env.example) to `.env` in the repository root.
-Generate two different secrets by running this command twice:
+Generate two different secrets on Linux/macOS by running this command twice:
+
+```bash
+openssl rand -hex 32
+```
+
+On Windows, or with Node.js installed on any platform, run this twice instead:
 
 ```powershell
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
@@ -31,7 +37,9 @@ build contexts.
 
 `BETTER_AUTH_URL` must be the public frontend origin, normally
 `http://localhost:3000`, not the backend's container address. Non-localhost
-origins require HTTPS.
+origins require HTTPS. For a home server, set it to the public HTTPS origin
+served in front of the frontend container (for example,
+`https://budget.example.com`).
 
 ## Run with Docker
 
@@ -100,6 +108,59 @@ These images do not provide development hot reload.
 `docker compose down` retains the database volume. Removing that volume destroys
 all stored data. Changing `POSTGRES_PASSWORD` in `.env` does not change the
 password of an already-initialized database.
+
+## Deploy with a private registry
+
+Local development uses [compose.yaml](./compose.yaml) and the root
+[.env.example](./.env.example), which does not need a registry. Publishing uses
+[deploy.publish.yaml](./deploy.publish.yaml), a helper that includes
+`compose.yaml` and tags the `frontend`, `backend`, and `migrate` images for a
+registry. Use it only for building and pushing images, never to run the stack.
+
+Set `IMAGE_REGISTRY` (registry hostname only, no `https://`) and `IMAGE_TAG`
+(for example `0.1.0`) in the root `.env`; see the publishing section of
+[.env.example](./.env.example). Because `deploy.publish.yaml` includes
+`compose.yaml`, the local secrets must also be set there. To publish a release,
+bump `IMAGE_TAG`, then from the repository root:
+
+```powershell
+docker compose -f deploy.publish.yaml build
+docker compose -f deploy.publish.yaml push
+```
+
+Make sure you are signed in (`docker login`) and the registry is reachable
+before publishing. Docker uses HTTPS for the registry unless it is configured
+otherwise. Pushing the same `IMAGE_TAG` again overwrites that image in the
+registry; bump `IMAGE_TAG` for each new release. Optionally also tag and push
+each image as `latest` (see the comments in `deploy.publish.yaml`).
+
+On the home server, copy the self-contained [deploy/](./deploy) folder
+([compose.yaml](./deploy/compose.yaml) and
+[.env.example](./deploy/.env.example) as `.env`). Set `POSTGRES_PASSWORD`,
+`BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (the public HTTPS origin),
+`IMAGE_REGISTRY`, and `IMAGE_TAG` to the published version in the server
+`.env`, then run:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+The server pins the versioned tag rather than `latest`. To upgrade, change
+`IMAGE_TAG` to the new version and run `docker compose pull` followed by
+`docker compose up -d`. To roll back, change `IMAGE_TAG` back to a previously
+published version and run the same commands. Migrations are forward-only, so an
+older image may not work after a newer release has applied a migration.
+
+The server Compose file does not build images. It runs `migrate` before starting
+the backend and retains PostgreSQL data in the `postgres-data` volume. It
+publishes the frontend on `127.0.0.1:3000` by default; put an HTTPS reverse proxy
+in front of it (or set `FRONTEND_BIND`/`FRONTEND_PORT`) and make sure
+`BETTER_AUTH_URL` matches the public HTTPS origin. The backend and database are
+not published on the host. Swagger UI is off unless `ENABLE_SWAGGER_UI=true`.
+
+The frontend's proxy target (`BACKEND_URL`) is baked into its image at build
+time, so rebuild and publish if that address changes.
 
 ## Host development
 
