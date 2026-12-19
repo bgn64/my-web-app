@@ -1,0 +1,15 @@
+		"name": "DeepInfra",
+		"vendor": "customendpoint",
+		"apiKey": "<api key>",
+		"apiType": "chat-completions",
+		"models": [
+			{
+				"id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+				"name": "DeepSeek-V4.1-Flash-1214",
+				"url": "https://api.deepinfra.com/v1/openai/chat/completions",
+				"toolCalling": true,
+				"vision": false,
+				"maxInputTokens": 1048576,
+				"maxOutputTokens": 16000
+			}
+		]
