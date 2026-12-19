@@ -162,6 +162,14 @@ not published on the host. Swagger UI is off unless `ENABLE_SWAGGER_UI=true`.
 The frontend's proxy target (`BACKEND_URL`) is baked into its image at build
 time, so rebuild and publish if that address changes.
 
+Plaid configuration is required for the backend runtime (not for migrations):
+`PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (`sandbox`, `development`, or
+`production`; default `sandbox`), and `PLAID_TOKEN_ENCRYPTION_KEY` (64 hex
+characters). Optional: `PLAID_COUNTRY_CODES` (default `US`), `PLAID_CLIENT_NAME`,
+and `PLAID_SYNC_INTERVAL_MINUTES`. Set the same values in the root `.env` for
+local Compose or in the server `.env` for `deploy/compose.yaml`. Never expose
+Plaid secrets through `NEXT_PUBLIC_*` variables.
+
 ## Host development
 
 Complete the root configuration, then start only PostgreSQL:
@@ -266,7 +274,8 @@ Ownership comes from the session, never from client-supplied user IDs.
 
 | Resource | List/create path | POST body | DELETE path |
 | --- | --- | --- | --- |
-| Transactions | `/api/transactions` | `{"date":"2026-12-04","description":"Groceries","type":"debit","amount":"125.50"}` | `/api/transactions/:id` |
+| Accounts | `/api/accounts` | `{"name":"Checking"}` | `/api/accounts/:id` (manual accounts only) |
+| Transactions | `/api/transactions` | `{"accountId":"account-uuid","date":"2026-12-04","description":"Groceries","type":"debit","amount":"125.50"}` | `/api/transactions/:id` |
 | Monthly budgets | `/api/monthly-budgets` | `{"year":2026,"month":12}` | `/api/monthly-budgets/:id` |
 | Spending groups | `/api/monthly-budgets/:budgetId/spending-groups` | `{"name":"Housing"}` | `/api/spending-groups/:id` |
 | Spending items | `/api/spending-groups/:groupId/items` | `{"name":"Rent","amount":"1250.00"}` | `/api/budget-items/:id` |
@@ -278,23 +287,68 @@ or `items`. POST returns `201` with the created resource under `transaction`,
 Groups and items include `monthlyBudgetId`; items also include nullable
 `spendingGroupId` (null means income), and have no `type`.
 DELETE returns `204` with no body.
-Transactions include nullable `budgetItemId`, initially `null`. Use
+Every transaction belongs to an owned account and includes `accountId`, `source`
+(`manual`, `csv`, or `plaid`), and nullable `budgetItemId`, initially `null`.
+`source` records where the transaction came from; external IDs and deduplication
+fingerprints are never returned. Use
 `PATCH /api/transactions/:id` with `{"budgetItemId":"budget-item-uuid"}` to set or
 replace the category, or `{"budgetItemId":null}` to clear it. PATCH returns
 `200 {"transaction":{...}}`; both resources must be owned by the signed-in user.
 Categories may span months; either transaction type may be assigned to either item role.
 
-`POST /api/transactions/imports` accepts `fileName`, `skippedCount`, and
-1-1,000 ordinary transaction POST bodies as `transactions` (subject to the
-API's 1 MiB request limit). It returns `201 {"import":{...},"transactions":[...]}`
+`POST /api/transactions/imports` accepts `accountId`, `fileName`, `skippedCount`,
+and 1-1,000 transaction rows (`date`, `description`, `type`, `amount`) as
+`transactions` (subject to the API's 1 MiB request limit). The destination must
+be an owned account. It returns `201 {"import":{...},"transactions":[...]}`
 with only newly inserted transactions in input order, initially uncategorized,
-and records the import summary even when every row is a duplicate. The server
-computes private deduplication fingerprints; CSV parsing belongs to the
-frontend. Invalid imports return `400` with `errors` containing the first
-validation error's `index` (zero-based, or `null` for request-level errors),
-`path`, and `message`. `GET /api/transactions/imports?limit=50` returns
-`{"imports":[...],"nextCursor":"opaque-value-or-null"}` newest first, using
-the same cursor pagination pattern as transaction history.
+and records the import summary (including `accountId`) even when every row is a
+duplicate. CSV imports get `source = "csv"`; the server stores a private
+deduplication fingerprint in `external_transaction_id` scoped to the
+destination account, so identical rows in different accounts are distinct.
+CSV parsing belongs to the frontend. Invalid imports return `400` with `errors`
+containing the first validation error's `index` (zero-based, or `null` for
+request-level errors), `path`, and `message`. `GET /api/transactions/imports?limit=50`
+returns `{"imports":[...],"nextCursor":"opaque-value-or-null"}` newest first,
+using the same cursor pagination pattern as transaction history.
+
+### Plaid and accounts
+
+Accounts are either `manual` (created through `POST /api/accounts`, used for CSV
+imports) or `plaid` (created from Plaid accounts). Deleting a manual account
+cascades to its transactions and CSV import history; Plaid accounts cannot be
+deleted through `/api/accounts/:id`.
+
+Plaid routes require a session and use the same Origin/CSRF protection:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/plaid/link-token` | Create a short-lived Plaid Link token for the signed-in user |
+| `POST /api/plaid/exchange` | Exchange a Link `publicToken`; stores the encrypted access token, upserts USD accounts, runs the initial sync, returns `201 {"connection":{...},"accounts":[...],"sync":{...},"warning":...}` |
+| `GET /api/plaid/connections` | List the user's Plaid connections with accounts, `lastSyncedAt`, `nextDueAt`, and sanitized `lastError` |
+| `GET /api/plaid/connections/:id` | One owned connection |
+| `POST /api/plaid/connections/:id/sync` | Run `transactions/sync` now; returns `{"connection":{...},"sync":{"inserted","updated","removed","skipped","warnings"}}` |
+| `DELETE /api/plaid/connections/:id` | Remove the Plaid Item (best effort) and delete its Plaid accounts and Plaid-imported transactions |
+
+`GET /api/transactions` also accepts optional `accountId=...` to filter to one
+owned account, with the same pagination and `404` behavior as `budgetId`.
+POST bodies for manual transactions require `accountId`; `POST /api/transactions`
+sets `source = "manual"` and no external ID.
+
+Plaid sync uses `transactions/sync` with the stored cursor. Pages are applied in
+one database transaction per page and the cursor is advanced only after that
+page commits; on failure the previous cursor is retained and the next sync
+retries. Pending Plaid transactions are skipped until posted. Plaid positive
+amounts are debits and negative amounts are credits, converted to positive
+two-decimal strings. Descriptions use `merchant_name`, falling back to `name`.
+Modified transactions keep their local budget category; removed Plaid
+transactions are deleted. Only USD accounts are supported; other-currency
+accounts are skipped with a warning. A per-connection advisory lock prevents
+concurrent syncs. The backend also polls due connections on
+`PLAID_SYNC_INTERVAL_MINUTES` (default 60) and records sanitized errors.
+Plaid access tokens are encrypted at rest with `PLAID_TOKEN_ENCRYPTION_KEY`
+and are never returned by the API. Disconnecting a connection deletes its Plaid
+accounts and Plaid transactions; manual and CSV data in manual accounts is
+unaffected. There is no cross-source duplicate detection between CSV and Plaid.
 
 `GET /api/transactions?limit=50` returns
 `{"transactions":[...],"nextCursor":"opaque-value-or-null"}` (the terminal
@@ -402,3 +456,5 @@ explicitly disabled, including in production.
 
 Do not publicly deploy without follow-up hardening. The pinned frontend
 dependencies also report security advisories; address upgrades before deployment.
+
+

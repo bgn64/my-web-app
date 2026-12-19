@@ -29,6 +29,13 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in the server .env}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:?Set BETTER_AUTH_URL to the public HTTPS origin in the server .env}
       ENABLE_SWAGGER_UI: ${ENABLE_SWAGGER_UI:-false}
+      PLAID_CLIENT_ID: ${PLAID_CLIENT_ID:?Set PLAID_CLIENT_ID in the server .env}
+      PLAID_SECRET: ${PLAID_SECRET:?Set PLAID_SECRET in the server .env}
+      PLAID_ENV: ${PLAID_ENV:-sandbox}
+      PLAID_TOKEN_ENCRYPTION_KEY: ${PLAID_TOKEN_ENCRYPTION_KEY:?Set PLAID_TOKEN_ENCRYPTION_KEY in the server .env}
+      PLAID_COUNTRY_CODES: ${PLAID_COUNTRY_CODES:-US}
+      PLAID_CLIENT_NAME: ${PLAID_CLIENT_NAME:-Web App}
+      PLAID_SYNC_INTERVAL_MINUTES: ${PLAID_SYNC_INTERVAL_MINUTES:-60}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -68,3 +75,4 @@ services:
 
 volumes:
   postgres-data:
+

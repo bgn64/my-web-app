@@ -1,9 +1,9 @@
 import { migrateApp } from "./app-migrations.js";
-import { loadConfig } from "./config.js";
+import { loadDatabaseConfig } from "./config.js";
 import { createPool } from "./db.js";
 
 try {
-  const pool = createPool(loadConfig().database);
+  const pool = createPool(loadDatabaseConfig().database);
   try {
     const client = await pool.connect();
     try {

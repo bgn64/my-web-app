@@ -17,13 +17,29 @@ export interface TransactionInput {
   readonly date: string; readonly description: string; readonly type: EntryType; readonly amount: string;
 }
 export interface Transaction extends TransactionInput {
-  readonly id: string; readonly budgetItemId: string | null;
+  readonly id: string; readonly accountId: string; readonly source: "manual" | "csv" | "plaid"; readonly budgetItemId: string | null;
+}
+export interface FinancialAccount {
+  readonly id: string; readonly name: string; readonly source: "manual" | "plaid"; readonly currency: "USD";
+}
+export interface PlaidConnection {
+  readonly id: string; readonly institutionId: string | null; readonly institutionName: string | null;
+  readonly lastSyncedAt: string | null; readonly nextDueAt: string; readonly lastError: string | null;
+  readonly createdAt: string; readonly accounts: readonly FinancialAccount[];
+}
+export interface PlaidSyncSummary {
+  readonly inserted: number; readonly updated: number; readonly removed: number; readonly skipped: number;
+  readonly warnings: readonly string[];
+}
+export interface PlaidExchangeResult {
+  readonly connection: PlaidConnection; readonly accounts: readonly FinancialAccount[];
+  readonly sync: PlaidSyncSummary | null; readonly warning: string | null;
 }
 export interface TransactionPage { readonly transactions: readonly Transaction[]; readonly nextCursor: string | null }
 export interface MonthlyTransaction extends Transaction { readonly budgetItemName: string | null }
 export interface MonthlyTransactionPage { readonly transactions: readonly MonthlyTransaction[]; readonly nextCursor: string | null }
 export interface CsvImportSummary {
-  readonly id: string; readonly fileName: string; readonly importedAt: string;
+  readonly id: string; readonly accountId: string; readonly fileName: string; readonly importedAt: string;
   readonly totalCount: number; readonly newCount: number; readonly duplicateCount: number; readonly skippedCount: number;
   readonly earliestDate: string; readonly latestDate: string;
 }
@@ -74,11 +90,44 @@ export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "An unexpected error occurred. Please try again.";
 }
 
-export function getTransactionPage(cursor?: string, budgetId?: string, signal?: AbortSignal) {
+export function getTransactionPage(cursor?: string, budgetId?: string, signal?: AbortSignal, accountId?: string) {
   const query = new URLSearchParams({ limit: "50" });
   if (cursor) query.set("cursor", cursor);
   if (budgetId) query.set("budgetId", budgetId);
+  if (accountId) query.set("accountId", accountId);
   return request<TransactionPage>(`/transactions?${query}`, { signal });
+}
+
+export function getAccounts(signal?: AbortSignal) {
+  return request<{ accounts: FinancialAccount[] }>("/accounts", { signal });
+}
+
+export function createAccount(name: string) {
+  return request<{ account: FinancialAccount }>("/accounts", { method: "POST", body: JSON.stringify({ name }) });
+}
+
+export function deleteAccount(id: string) {
+  return request(`/accounts/${id}`, { method: "DELETE" });
+}
+
+export function getPlaidConnections(signal?: AbortSignal) {
+  return request<{ connections: PlaidConnection[] }>("/plaid/connections", { signal });
+}
+
+export function createPlaidLinkToken() {
+  return request<{ linkToken: string; expiration: string }>("/plaid/link-token", { method: "POST" });
+}
+
+export function exchangePlaidPublicToken(publicToken: string) {
+  return request<PlaidExchangeResult>("/plaid/exchange", { method: "POST", body: JSON.stringify({ publicToken }) });
+}
+
+export function syncPlaidConnection(id: string) {
+  return request<{ connection: PlaidConnection; sync: PlaidSyncSummary }>(`/plaid/connections/${id}/sync`, { method: "POST" });
+}
+
+export function disconnectPlaidConnection(id: string) {
+  return request(`/plaid/connections/${id}`, { method: "DELETE" });
 }
 
 export function getCsvImportPage(cursor?: string, signal?: AbortSignal) {

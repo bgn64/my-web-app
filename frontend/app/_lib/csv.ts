@@ -57,8 +57,8 @@ export function normalizeDate(value: string) {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-export function serializeImport(fileName: string, skippedCount: number, transactions: readonly TransactionInput[]) {
-  return JSON.stringify({ fileName, skippedCount, transactions });
+export function serializeImport(fileName: string, skippedCount: number, transactions: readonly TransactionInput[], accountId = "") {
+  return JSON.stringify({ accountId, fileName, skippedCount, transactions });
 }
 
 export function prepareImport(csv: ParsedCsv): PreparedImport {
@@ -93,3 +93,5 @@ export function prepareImport(csv: ParsedCsv): PreparedImport {
   if (bytes > MAX_IMPORT_BYTES) errors.push("Serialized import exceeds the API's 1 MiB limit. Reduce the file before importing.");
   return { transactions, records, skippedRecords, errors, bytes };
 }
+
+

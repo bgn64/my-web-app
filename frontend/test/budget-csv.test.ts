@@ -130,8 +130,8 @@ test("CSV skips invalid amounts, dates, column counts, and parser errors", () =>
   assert.deepEqual(prepared.records, [2, 3]);
   assert.deepEqual(prepared.skippedRecords.map((row) => row.record), [4, 5, 6, 7, 8, 9]);
   assert.deepEqual(prepared.skippedRecords[3].errors, ["Enter a US decimal amount with at most two decimal places."]);
-  assert.deepEqual(JSON.parse(serializeImport("bank.csv", prepared.skippedRecords.length, prepared.transactions)), {
-    fileName: "bank.csv", skippedCount: 6, transactions: [
+  assert.deepEqual(JSON.parse(serializeImport("bank.csv", prepared.skippedRecords.length, prepared.transactions, "account-id")), {
+    accountId: "account-id", fileName: "bank.csv", skippedCount: 6, transactions: [
       { date: "2026-12-01", description: "First", type: "debit", amount: "1.00" },
       { date: "2026-12-02", description: "Income", type: "credit", amount: "4.00" },
     ],
@@ -160,3 +160,4 @@ test("CSV with no valid records still blocks import", () => {
   assert.equal(prepared.skippedRecords.length, 2);
   assert.deepEqual(prepared.errors, ["There are no valid transactions to import."]);
 });
+

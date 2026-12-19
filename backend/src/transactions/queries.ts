@@ -6,15 +6,24 @@ export interface TransactionInput {
   readonly description: string;
   readonly type: "credit" | "debit";
   readonly amount: string;
+  readonly accountId: string;
 }
 
-export interface Transaction extends TransactionInput {
+export type TransactionSource = "manual" | "csv" | "plaid";
+
+export interface Transaction {
   readonly id: string;
+  readonly date: string;
+  readonly description: string;
+  readonly type: "credit" | "debit";
+  readonly amount: string;
+  readonly accountId: string;
+  readonly source: TransactionSource;
   readonly budgetItemId: string | null;
 }
 
-const projection = `id, to_char(date, 'YYYY-MM-DD') AS date, description, type, amount::text AS amount,
-  budget_item_id AS "budgetItemId"`;
+const projection = `id, account_id AS "accountId", to_char(date, 'YYYY-MM-DD') AS date, description, type,
+  amount::text AS amount, source, budget_item_id AS "budgetItemId"`;
 
 export async function listTransactions(pool: Pool, userId: string) {
   const result = await pool.query<Transaction>(
@@ -38,8 +47,8 @@ export async function monthlyTransactionPage(
   const period = budget.rows[0];
   if (!period) return null;
   const result = await pool.query<MonthlyTransaction>(
-    `SELECT t.id, to_char(t.date, 'YYYY-MM-DD') AS date, t.description, t.type, t.amount::text AS amount,
-       t.budget_item_id AS "budgetItemId", i.name AS "budgetItemName"
+    `SELECT t.id, t.account_id AS "accountId", to_char(t.date, 'YYYY-MM-DD') AS date, t.description, t.type,
+       t.amount::text AS amount, t.source, t.budget_item_id AS "budgetItemId", i.name AS "budgetItemName"
      FROM transactions t LEFT JOIN budget_items i ON i.id = t.budget_item_id
      LEFT JOIN monthly_budgets b ON b.id = i.monthly_budget_id AND b.user_id = t.user_id
      WHERE t.user_id = $1 AND t.date >= make_date($2, $3, 1)
@@ -59,10 +68,13 @@ export async function monthlyTransactionPage(
 }
 
 export async function transactionPage(
-  pool: Pool, userId: string, limit: number, position?: TransactionPosition, budgetId?: string,
+  pool: Pool, userId: string, limit: number, position?: TransactionPosition, budgetId?: string, accountId?: string,
 ) {
   if (budgetId && !(await pool.query(
     "SELECT id FROM monthly_budgets WHERE id = $1 AND user_id = $2", [budgetId, userId],
+  )).rowCount) return null;
+  if (accountId && !(await pool.query(
+    "SELECT id FROM accounts WHERE id = $1 AND user_id = $2", [accountId, userId],
   )).rowCount) return null;
   const result = await pool.query<Transaction>(
     `SELECT ${projection} FROM transactions
@@ -72,8 +84,9 @@ export async function transactionPage(
          SELECT i.id FROM budget_items i JOIN monthly_budgets b ON i.monthly_budget_id = b.id
          WHERE b.id = $4 AND b.user_id = $1
        ))
+       AND ($6::uuid IS NULL OR account_id = $6)
      ORDER BY transactions.date DESC, id ASC LIMIT $5`,
-    [userId, position?.date ?? null, position?.id ?? null, budgetId ?? null, limit + 1],
+    [userId, position?.date ?? null, position?.id ?? null, budgetId ?? null, limit + 1, accountId ?? null],
   );
   const transactions = result.rows.slice(0, limit);
   const last = transactions[transactions.length - 1];
@@ -84,15 +97,15 @@ export async function transactionPage(
 
 export async function addTransaction(pool: Pool, userId: string, input: TransactionInput) {
   const result = await pool.query<Transaction>(
-    `INSERT INTO transactions (id, user_id, date, description, type, amount)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${projection}`,
-    [randomUUID(), userId, input.date, input.description, input.type, input.amount],
+    `WITH account AS MATERIALIZED (
+       SELECT id FROM accounts WHERE id = $7 AND user_id = $2 FOR KEY SHARE
+     )
+     INSERT INTO transactions (id, user_id, account_id, date, description, type, amount, source)
+     SELECT $1, $2, account.id, $3, $4, $5, $6, 'manual' FROM account
+     RETURNING ${projection}`,
+    [randomUUID(), userId, input.date, input.description, input.type, input.amount, input.accountId],
   );
-  const transaction = result.rows[0];
-  if (!transaction) {
-    throw new Error("Transaction insert did not return a row.");
-  }
-  return transaction;
+  return result.rows[0] ?? null;
 }
 
 export async function removeTransaction(pool: Pool, userId: string, id: string) {

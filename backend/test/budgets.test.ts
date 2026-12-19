@@ -36,6 +36,7 @@ test("item names are unique within each budget across roles and concurrent write
 
 test("renaming items and spending groups preserves membership, amounts, and assignments", async (t) => {
   const { request, pool, accounts } = await setupResourceTests(t);
+  const accountId = accounts[0].accountId;
   const budgetResponse = await request({ method: "POST", url: "/api/monthly-budgets", payload: { year: 2026, month: 12 } });
   const budget = budgetResponse.json<{ monthlyBudget: MonthlyBudget }>().monthlyBudget;
   const groupResponse = await request({ method: "POST", url: `/api/monthly-budgets/${budget.id}/spending-groups`, payload: { name: "Housing" } });
@@ -47,7 +48,7 @@ test("renaming items and spending groups preserves membership, amounts, and assi
   }
   const transactions: string[] = [];
   for (const item of items) {
-    const response = await request({ method: "POST", url: "/api/transactions", payload: { date: "2020-01-01", description: "", type: "credit", amount: "5.00" } });
+    const response = await request({ method: "POST", url: "/api/transactions", payload: { date: "2020-01-01", description: "", type: "credit", amount: "5.00", accountId } });
     const id = response.json<{ transaction: { id: string } }>().transaction.id;
     transactions.push(id);
     assert.equal((await request({ method: "PATCH", url: `/api/transactions/${id}`, payload: { budgetItemId: item.id } })).statusCode, 200);
@@ -98,15 +99,16 @@ test("initial migration enforces budget membership and deletion behavior", async
     await client.query('CREATE TABLE "user" (id TEXT PRIMARY KEY)');
     const sql = await readFile(new URL("../migrations/1796700000000_initial.sql", import.meta.url), "utf8");
     await client.query(sql.split("-- Down Migration")[0]);
-    const [budget, otherBudget, group, expense, income, transaction] = Array.from({ length: 6 }, () => randomUUID());
+    const [budget, otherBudget, group, expense, income, transaction, account] = Array.from({ length: 7 }, () => randomUUID());
     await client.query(`INSERT INTO "user" VALUES ('owner'), ('other')`);
+    await client.query("INSERT INTO accounts (id,user_id,name,source) VALUES ($1,'owner','Imported','manual')", [account]);
     await client.query("INSERT INTO monthly_budgets (id,user_id,year,month) VALUES ($1,'owner',2026,12),($2,'other',2026,12)", [budget, otherBudget]);
     await client.query("INSERT INTO spending_groups (id,monthly_budget_id,name) VALUES ($1,$2,'Mixed')", [group, budget]);
     await client.query(`INSERT INTO budget_items (id,monthly_budget_id,spending_group_id,name,amount)
       VALUES ($1,$3,$4,'Rent',123.45),($2,$3,NULL,'Salary',2000.00)`,
     [expense, income, budget, group]);
-    await client.query(`INSERT INTO transactions (id,user_id,date,description,type,amount,budget_item_id)
-      VALUES ($1,'owner','2020-01-01','Retain','debit',1.23,$2)`, [transaction, income]);
+    await client.query(`INSERT INTO transactions (id,user_id,account_id,date,description,type,amount,budget_item_id,source)
+      VALUES ($1,'owner',$2,'2020-01-01','Retain','debit',1.23,$3,'manual')`, [transaction, account, income]);
     await client.query("SAVEPOINT invalid_membership");
     await assert.rejects(client.query("UPDATE budget_items SET monthly_budget_id=$1 WHERE id=$2", [otherBudget, expense]), { code: "23503" });
     await client.query("ROLLBACK TO SAVEPOINT invalid_membership");
@@ -130,6 +132,7 @@ test("initial migration enforces budget membership and deletion behavior", async
 
 test("frontend budget contracts provide actuals, persistent edits, and atomic previous-month copy", async (t) => {
   const { request, accounts, pool } = await setupResourceTests(t);
+  const accountId = accounts[0].accountId;
   const sourceResponse = await request({ method: "POST", url: "/api/monthly-budgets", payload: { year: 2026, month: 12 } });
   const source = sourceResponse.json<{ monthlyBudget: MonthlyBudget }>().monthlyBudget;
   const groupResponse = await request({ method: "POST", url: `/api/monthly-budgets/${source.id}/spending-groups`, payload: { name: "Mixed" } });
@@ -137,7 +140,7 @@ test("frontend budget contracts provide actuals, persistent edits, and atomic pr
   await request({ method: "POST", url: `/api/monthly-budgets/${source.id}/spending-groups`, payload: { name: "Mixed" } });
   const created = await request({ method: "POST", url: `/api/spending-groups/${group.id}/items`, payload: { name: "Rent", amount: "100.00" } });
   const item = created.json<{ item: BudgetItem }>().item;
-  const transactionResponse = await request({ method: "POST", url: "/api/transactions", payload: { date: "2020-01-01", description: "Refund", type: "credit", amount: "5.00" } });
+  const transactionResponse = await request({ method: "POST", url: "/api/transactions", payload: { date: "2020-01-01", description: "Refund", type: "credit", amount: "5.00", accountId } });
   const transactionId = transactionResponse.json<{ transaction: { id: string } }>().transaction.id;
   await request({ method: "PATCH", url: `/api/transactions/${transactionId}`, payload: { budgetItemId: item.id } });
 
@@ -259,7 +262,7 @@ test("frontend budget contracts provide actuals, persistent edits, and atomic pr
       { budgetItemId: items[3].id, type: "credit", amount: "0.01", date: "2028-01-01" },
     ];
     const batch = await request({ method: "POST", url: "/api/transactions/imports", payload: {
-      fileName: "budget.csv", skippedCount: 0,
+      accountId: accounts[0].accountId, fileName: "budget.csv", skippedCount: 0,
       transactions: assignments.map(({ type, amount, date }) => ({ type, amount, date, description: "" })),
     } });
     assert.equal(batch.statusCode, 201, batch.body);
@@ -267,11 +270,11 @@ test("frontend budget contracts provide actuals, persistent edits, and atomic pr
     for (const [index, assignment] of assignments.entries()) {
       assert.equal((await request({ method: "PATCH", url: `/api/transactions/${transactions[index].id}`, payload: { budgetItemId: assignment.budgetItemId } })).statusCode, 200);
     }
-    await request({ method: "POST", url: "/api/transactions", payload: { type: "debit", amount: "999.00", date: "2028-01-01", description: "Uncategorized" } });
+    await request({ method: "POST", url: "/api/transactions", payload: { accountId: accounts[0].accountId, type: "debit", amount: "999.00", date: "2028-01-01", description: "Uncategorized" } });
     await pool.query(
-      `INSERT INTO transactions (id, user_id, date, description, type, amount, budget_item_id)
-       VALUES ($1, $2, '2028-01-01', 'Foreign assignment', 'debit', 7777.00, $3)`,
-      [randomUUID(), accounts[1].id, items[0].id],
+      `INSERT INTO transactions (id, user_id, account_id, date, description, type, amount, budget_item_id, source)
+       VALUES ($1, $2, $4, '2028-01-01', 'Foreign assignment', 'debit', 7777.00, $3, 'manual')`,
+      [randomUUID(), accounts[1].id, items[0].id, accounts[1].accountId],
     );
     const response = await request({ method: "GET", url: `/api/monthly-budgets/${parent.id}` });
     assert.equal(response.statusCode, 200, response.body);
@@ -339,6 +342,7 @@ test("frontend budget contracts provide actuals, persistent edits, and atomic pr
 test("monthly budget hierarchy", async (t) => {
   const { pool, app, origin, accounts, request } = await setupResourceTests(t);
   const cookies = accounts.map((account) => account.cookie);
+  const accountIds = accounts.map((account) => account.accountId);
   const createBudget = (year: number, month: number, cookie = cookies[0]) =>
     request({ method: "POST", url: "/api/monthly-budgets", payload: { year, month } }, cookie);
   const createGroup = (id: string, name = " Housing ", cookie = cookies[0]) =>
@@ -492,7 +496,7 @@ test("monthly budget hierarchy", async (t) => {
       assert.equal((await request({ method: "DELETE", url })).statusCode, 400);
     }
     const zeroTransaction = await request({ method: "POST", url: "/api/transactions",
-      payload: { date: "2026-12-05", description: "", type: "debit", amount: "0.00" } });
+      payload: { accountId: accountIds[0], date: "2026-12-05", description: "", type: "debit", amount: "0.00" } });
     assert.equal(zeroTransaction.statusCode, 400, zeroTransaction.body);
   });
 
@@ -545,7 +549,7 @@ test("monthly budget hierarchy", async (t) => {
 
   await t.test("migration rerun preserves transactions, hierarchy, and history", async () => {
     const transaction = await request({ method: "POST", url: "/api/transactions",
-      payload: { date: "2026-12-05", description: "", type: "credit", amount: "1.00" } });
+      payload: { accountId: accountIds[0], date: "2026-12-05", description: "", type: "credit", amount: "1.00" } });
     assert.equal(transaction.statusCode, 201, transaction.body);
     const linked = await request({ method: "PATCH",
       url: `/api/transactions/${transaction.json<{ transaction: { id: string } }>().transaction.id}`,
@@ -574,7 +578,7 @@ test("monthly budget hierarchy", async (t) => {
 
   await t.test("hard deletion cascades only to descendants, not transactions or other budgets", async () => {
     const transaction = await request({ method: "POST", url: "/api/transactions",
-      payload: { date: "2026-12-05", description: "", type: "credit", amount: "1.00" } });
+      payload: { accountId: accountIds[0], date: "2026-12-05", description: "", type: "credit", amount: "1.00" } });
     assert.equal(transaction.statusCode, 201);
     const siblingResponse = await createGroup(budget.id, "Sibling");
     const sibling = siblingResponse.json<{ spendingGroup: SpendingGroup }>().spendingGroup;
@@ -605,3 +609,8 @@ test("monthly budget hierarchy", async (t) => {
     assert.equal((await request({ method: "GET", url: "/api/monthly-budgets" }, cookies[1])).json<{ monthlyBudgets: MonthlyBudget[] }>().monthlyBudgets.length, 1);
   });
 });
+
+
+
+
+

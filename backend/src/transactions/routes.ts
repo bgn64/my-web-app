@@ -35,14 +35,16 @@ const properties = {
     pattern: "^(0|[1-9][0-9]{0,9})[.][0-9]{2}$",
     not: { const: "0.00" },
   },
+  accountId: uuidSchema,
 };
 const transactionSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "budgetItemId", ...Object.keys(properties)],
+  required: ["id", "budgetItemId", "source", ...Object.keys(properties)],
   properties: {
     id: { type: "string" },
     budgetItemId: { ...uuidSchema, type: ["string", "null"] },
+    source: { type: "string", enum: ["manual", "csv", "plaid"] },
     ...properties,
   },
 };
@@ -74,9 +76,10 @@ function parseImportCursor(cursor: string): CsvImportPosition | null {
 const importSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "fileName", "importedAt", "totalCount", "newCount", "duplicateCount", "skippedCount", "earliestDate", "latestDate"],
+  required: ["id", "accountId", "fileName", "importedAt", "totalCount", "newCount", "duplicateCount", "skippedCount", "earliestDate", "latestDate"],
   properties: {
     id: { type: "string" },
+    accountId: uuidSchema,
     fileName: { type: "string" },
     importedAt: { type: "string" },
     totalCount: { type: "integer" },
@@ -98,7 +101,7 @@ export function registerTransactionRoutes(
     const validator = configureResourceRoutes(routes, auth, publicOrigin);
     validator.addFormat("calendar-date", isCalendarDate);
 
-    routes.get<{ Querystring: { limit?: string; cursor?: string; budgetId?: string } }>("/api/transactions", {
+    routes.get<{ Querystring: { limit?: string; cursor?: string; budgetId?: string; accountId?: string } }>("/api/transactions", {
       schema: {
         querystring: {
           type: "object", additionalProperties: false,
@@ -106,6 +109,7 @@ export function registerTransactionRoutes(
             limit: { type: "string", pattern: "^(100|[1-9][0-9]?)$" },
             cursor: { type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" },
             budgetId: uuidSchema,
+            accountId: uuidSchema,
           },
         },
         response: {
@@ -120,8 +124,8 @@ export function registerTransactionRoutes(
         },
       },
     }, async (request, reply) => {
-      const { limit, cursor, budgetId } = request.query;
-      if (limit === undefined && cursor === undefined && budgetId === undefined) {
+      const { limit, cursor, budgetId, accountId } = request.query;
+      if (limit === undefined && cursor === undefined && budgetId === undefined && accountId === undefined) {
         return { transactions: await listTransactions(pool, request.userId) };
       }
       let position: TransactionPosition | undefined;
@@ -130,8 +134,8 @@ export function registerTransactionRoutes(
         if (!parsed) return reply.code(400).send({ error: "Invalid transaction cursor" });
         position = parsed;
       }
-      const page = await transactionPage(pool, request.userId, Number(limit ?? 50), position, budgetId);
-      if (!page) return reply.code(404).send({ error: "Monthly budget not found" });
+      const page = await transactionPage(pool, request.userId, Number(limit ?? 50), position, budgetId, accountId);
+      if (!page) return reply.code(404).send({ error: "Monthly budget or account not found" });
       return page;
     });
 
@@ -176,6 +180,7 @@ export function registerTransactionRoutes(
       },
     }, async (request, reply) => {
       const transaction = await addTransaction(pool, request.userId, request.body);
+      if (!transaction) return reply.code(404).send({ error: "Account not found" });
       return reply.code(201).send({ transaction });
     });
 
@@ -210,17 +215,23 @@ export function registerTransactionRoutes(
       return listCsvImports(pool, request.userId, Number(limit ?? 50), position);
     });
 
-    routes.post<{ Body: { fileName: string; skippedCount: number; transactions: TransactionInput[] } }>("/api/transactions/imports", {
+    routes.post<{ Body: { accountId: string; fileName: string; skippedCount: number; transactions: Omit<TransactionInput, "accountId">[] } }>("/api/transactions/imports", {
       attachValidation: true,
       schema: {
         body: {
           type: "object",
           additionalProperties: false,
-          required: ["fileName", "skippedCount", "transactions"],
+          required: ["accountId", "fileName", "skippedCount", "transactions"],
           properties: {
+            accountId: uuidSchema,
             fileName: { type: "string", pattern: "^\\S(?:[\\s\\S]{0,253}\\S)?$" },
             skippedCount: { type: "integer", minimum: 0, maximum: 1000 },
-            transactions: { type: "array", minItems: 1, maxItems: 1000, items: transactionInputSchema },
+            transactions: { type: "array", minItems: 1, maxItems: 1000, items: {
+              type: "object", additionalProperties: false, required: Object.keys(properties).filter((key) => key !== "accountId"),
+              properties: {
+                date: properties.date, description: properties.description, type: properties.type, amount: properties.amount,
+              },
+            } },
           },
         },
         response: {
@@ -247,6 +258,7 @@ export function registerTransactionRoutes(
         return reply.code(400).send({ error: "Invalid transaction import", errors });
       }
       const result = await importCsvTransactions(pool, request.userId, request.body);
+      if (!result) return reply.code(404).send({ error: "Account not found" });
       return reply.code(201).send(result);
     });
 

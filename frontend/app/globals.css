@@ -145,3 +145,14 @@ td { overflow-wrap: anywhere; max-width: 380px; }
   .panel { padding: 16px; }
   .draft-form { padding: 12px; }
 }
+.plaid-destination { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.plaid-destination select { width: 100%; }
+.plaid-account-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.plaid-account-form input { flex: 1; min-width: 140px; }
+.plaid-connection-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }
+.plaid-connection { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.plaid-connection p { margin: 0; font-size: 12px; }
+.plaid-connection-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.plaid-connection-heading strong { overflow-wrap: anywhere; }
+.plaid-connection-heading time { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.plaid-connection-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }

@@ -1,8 +1,12 @@
 import { buildApp } from "./app.js";
 import { createAuth } from "./auth.js";
 import { registerAuthRoutes } from "./auth-routes.js";
+import { registerAccountRoutes } from "./accounts/routes.js";
 import { loadConfig } from "./config.js";
 import { createPool } from "./db.js";
+import { createPlaidGateway } from "./plaid/client.js";
+import { registerPlaidRoutes } from "./plaid/routes.js";
+import { startPlaidScheduler } from "./plaid/scheduler.js";
 import { registerTransactionRoutes } from "./transactions/routes.js";
 import { registerBudgetRoutes } from "./budgets/routes.js";
 
@@ -29,8 +33,21 @@ try {
   });
   await pool.query("SELECT 1");
   const auth = createAuth(pool, config);
+  const plaidGateway = createPlaidGateway(config.plaid);
+  const stopScheduler = startPlaidScheduler(
+    pool,
+    plaidGateway,
+    config.plaid.tokenEncryptionKey,
+    config.plaid.syncIntervalMinutes,
+    app.log,
+  );
+  app.addHook("onClose", async () => {
+    await stopScheduler();
+  });
   app.register(async (routes) => {
     registerAuthRoutes(routes, auth);
+    registerAccountRoutes(routes, pool, auth, config.publicOrigin);
+    registerPlaidRoutes(routes, pool, auth, config.publicOrigin, config.plaid, plaidGateway);
     registerTransactionRoutes(routes, pool, auth, config.publicOrigin);
     registerBudgetRoutes(routes, pool, auth, config.publicOrigin);
   });

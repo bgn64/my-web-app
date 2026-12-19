@@ -6,6 +6,7 @@ const FINGERPRINT_VERSION = "csv-import-v1";
 
 export interface CsvImportSummary {
   readonly id: string;
+  readonly accountId: string;
   readonly fileName: string;
   readonly importedAt: string;
   readonly totalCount: number;
@@ -17,9 +18,10 @@ export interface CsvImportSummary {
 }
 
 export interface CsvImportInput {
+  readonly accountId: string;
   readonly fileName: string;
   readonly skippedCount: number;
-  readonly transactions: readonly TransactionInput[];
+  readonly transactions: readonly Omit<TransactionInput, "accountId">[];
 }
 
 export interface CsvImportResult {
@@ -32,7 +34,7 @@ export interface CsvImportPosition {
   readonly id: string;
 }
 
-const importProjection = `id, file_name AS "fileName",
+const importProjection = `id, account_id AS "accountId", file_name AS "fileName",
   to_char(imported_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "importedAt",
   total_count AS "totalCount", new_count AS "newCount", duplicate_count AS "duplicateCount",
   skipped_count AS "skippedCount", to_char(earliest_date, 'YYYY-MM-DD') AS "earliestDate",
@@ -42,10 +44,11 @@ function normalizeDescription(description: string) {
   return description.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 }
 
-function fingerprint(userId: string, input: TransactionInput, occurrence: number) {
+function fingerprint(userId: string, accountId: string, input: Omit<TransactionInput, "accountId">, occurrence: number) {
   const canonical = JSON.stringify([
     FINGERPRINT_VERSION,
     userId,
+    accountId,
     input.date,
     input.type,
     input.amount,
@@ -55,12 +58,13 @@ function fingerprint(userId: string, input: TransactionInput, occurrence: number
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-export async function importCsvTransactions(pool: Pool, userId: string, input: CsvImportInput): Promise<CsvImportResult> {
+export async function importCsvTransactions(pool: Pool, userId: string, input: CsvImportInput): Promise<CsvImportResult | null> {
   const occurrences = new Map<string, number>();
   const candidates = input.transactions.map((transaction) => {
     const base = JSON.stringify([
       FINGERPRINT_VERSION,
       userId,
+      input.accountId,
       transaction.date,
       transaction.type,
       transaction.amount,
@@ -71,7 +75,7 @@ export async function importCsvTransactions(pool: Pool, userId: string, input: C
     return {
       id: randomUUID(),
       transaction,
-      fingerprint: fingerprint(userId, transaction, occurrence),
+      fingerprint: fingerprint(userId, input.accountId, transaction, occurrence),
     };
   });
   const dates = input.transactions.map((transaction) => transaction.date);
@@ -81,37 +85,51 @@ export async function importCsvTransactions(pool: Pool, userId: string, input: C
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const account = await client.query(
+      "SELECT id FROM accounts WHERE id = $1 AND user_id = $2 FOR KEY SHARE",
+      [input.accountId, userId],
+    );
+    if (!account.rowCount) {
+      await client.query("ROLLBACK");
+      return null;
+    }
     const values: string[] = [];
     const parameters: unknown[] = [];
     for (const candidate of candidates) {
       const offset = parameters.length;
-      values.push(`(${Array.from({ length: 7 }, (_, index) => `$${offset + index + 1}`).join(", ")})`);
+      values.push(`(${Array.from({ length: 8 }, (_, index) => `$${offset + index + 1}`).join(", ")}, 'csv')`);
       parameters.push(
-        candidate.id, userId, candidate.transaction.date, candidate.transaction.description,
+        candidate.id, userId, input.accountId, candidate.transaction.date, candidate.transaction.description,
         candidate.transaction.type, candidate.transaction.amount, candidate.fingerprint,
       );
     }
     const inserted = await client.query<{ id: string }>(
-      `INSERT INTO transactions (id, user_id, date, description, type, amount, import_fingerprint)
+      `INSERT INTO transactions (id, user_id, account_id, date, description, type, amount, external_transaction_id, source)
        VALUES ${values.join(", ")}
-       ON CONFLICT (user_id, import_fingerprint) WHERE import_fingerprint IS NOT NULL DO NOTHING
+       ON CONFLICT (account_id, source, external_transaction_id) WHERE external_transaction_id IS NOT NULL DO NOTHING
        RETURNING id`,
       parameters,
     );
     const insertedIds = new Set(inserted.rows.map((row) => row.id));
     const transactions: Transaction[] = candidates
       .filter((candidate) => insertedIds.has(candidate.id))
-      .map((candidate) => ({ id: candidate.id, ...candidate.transaction, budgetItemId: null }));
+      .map((candidate) => ({
+        id: candidate.id,
+        ...candidate.transaction,
+        accountId: input.accountId,
+        source: "csv",
+        budgetItemId: null,
+      }));
     const totalCount = candidates.length;
     const newCount = transactions.length;
     const duplicateCount = totalCount - newCount;
     const history = await client.query<CsvImportSummary>(
       `INSERT INTO csv_imports
-         (id, user_id, file_name, total_count, new_count, duplicate_count, skipped_count, earliest_date, latest_date)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         (id, user_id, account_id, file_name, total_count, new_count, duplicate_count, skipped_count, earliest_date, latest_date)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING ${importProjection}`,
       [
-        randomUUID(), userId, input.fileName, totalCount, newCount, duplicateCount,
+        randomUUID(), userId, input.accountId, input.fileName, totalCount, newCount, duplicateCount,
         input.skippedCount, earliestDate, latestDate,
       ],
     );
@@ -143,3 +161,5 @@ export async function listCsvImports(
     ? Buffer.from(`${last.importedAt}|${last.id}`).toString("base64url") : null;
   return { imports, nextCursor };
 }
+
+
